@@ -78,7 +78,10 @@ def connect() -> sqlite3.Connection:
     d = os.path.dirname(settings.db_path)
     if d:
         os.makedirs(d, exist_ok=True)
-    conn = sqlite3.connect(settings.db_path, timeout=10)
+    # check_same_thread=False: FastAPI menjalankan dependency sinkron (get_db, current_user) dan endpoint
+    # di thread pool, jadi satu koneksi per request bisa dipakai dari beberapa thread secara bergantian
+    # (tidak bersamaan). Tanpa ini SQLite melempar ProgrammingError secara acak -> HTTP 500.
+    conn = sqlite3.connect(settings.db_path, timeout=10, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
