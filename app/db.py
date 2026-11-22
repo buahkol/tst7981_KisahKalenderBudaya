@@ -1,0 +1,118 @@
+"""SQLite (WAL + FTS5). Satu file database, cocok untuk STB 2 GB."""
+import json
+import os
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+from .config import settings
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS cultural_regions (
+  id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT, summary TEXT
+);
+CREATE TABLE IF NOT EXISTS region_codes (
+  code TEXT PRIMARY KEY, name TEXT NOT NULL, kabkota TEXT NOT NULL,
+  cultural_region_id TEXT REFERENCES cultural_regions(id)
+);
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, password_hash TEXT NOT NULL,
+  display_name TEXT NOT NULL, role TEXT NOT NULL DEFAULT 'contributor',
+  home_region_code TEXT REFERENCES region_codes(code),
+  published_count INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS story_submissions (
+  id TEXT PRIMARY KEY, author_id TEXT NOT NULL REFERENCES users(id),
+  region_code TEXT NOT NULL REFERENCES region_codes(code),
+  lat REAL, lon REAL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+  sources TEXT NOT NULL DEFAULT '[]', oral_knowledge INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'draft', ai_status TEXT NOT NULL DEFAULT 'none',
+  ai_assist TEXT, review TEXT, story_id TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL, submitted_at TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_sub_author ON story_submissions(author_id, submitted_at);
+CREATE INDEX IF NOT EXISTS ix_sub_status ON story_submissions(status);
+CREATE TABLE IF NOT EXISTS stories (
+  id TEXT PRIMARY KEY, submission_id TEXT, region_code TEXT NOT NULL REFERENCES region_codes(code),
+  lat REAL, lon REAL, type TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL,
+  summary TEXT NOT NULL, sources TEXT NOT NULL DEFAULT '[]', origin TEXT NOT NULL,
+  author_id TEXT, author_display TEXT NOT NULL, local_label INTEGER NOT NULL DEFAULT 0,
+  related_story_ids TEXT NOT NULL DEFAULT '[]',
+  save_count INTEGER NOT NULL DEFAULT 0, read_count_7d INTEGER NOT NULL DEFAULT 0,
+  popularity INTEGER NOT NULL DEFAULT 0, published_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_story_region ON stories(region_code, popularity DESC);
+CREATE VIRTUAL TABLE IF NOT EXISTS stories_fts USING fts5(story_id UNINDEXED, title, body);
+CREATE TABLE IF NOT EXISTS story_reads_daily (
+  story_id TEXT NOT NULL, day TEXT NOT NULL, n INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (story_id, day)
+);
+CREATE TABLE IF NOT EXISTS saved_stories (
+  user_id TEXT NOT NULL, story_id TEXT NOT NULL, saved_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, story_id)
+);
+CREATE TABLE IF NOT EXISTS cultural_events (
+  id TEXT PRIMARY KEY, region_code TEXT NOT NULL REFERENCES region_codes(code),
+  name TEXT NOT NULL, description TEXT, start_date TEXT NOT NULL, end_date TEXT NOT NULL,
+  lat REAL NOT NULL, lon REAL NOT NULL, location_text TEXT NOT NULL,
+  setting TEXT NOT NULL, expected_attendance INTEGER NOT NULL DEFAULT 0,
+  recurrence TEXT NOT NULL DEFAULT 'once', source_url TEXT,
+  created_by TEXT, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_event_region ON cultural_events(region_code);
+CREATE TABLE IF NOT EXISTS ai_cache (
+  key TEXT PRIMARY KEY, result TEXT NOT NULL, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS domain_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT, type TEXT NOT NULL,
+  payload TEXT NOT NULL, created_at TEXT NOT NULL
+);
+"""
+
+
+def now_iso() -> str:
+    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+
+
+def connect() -> sqlite3.Connection:
+    d = os.path.dirname(settings.db_path)
+    if d:
+        os.makedirs(d, exist_ok=True)
+    conn = sqlite3.connect(settings.db_path, timeout=10)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA foreign_keys=ON")
+    conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute("PRAGMA cache_size=-8000")  # ~8 MB
+    return conn
+
+
+@contextmanager
+def tx():
+    conn = connect()
+    try:
+        yield conn
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def get_db():
+    """FastAPI dependency: satu koneksi per request, commit di akhir."""
+    with tx() as conn:
+        yield conn
+
+
+def init_db() -> None:
+    with tx() as conn:
+        conn.executescript(SCHEMA)
+
+
+def emit(conn: sqlite3.Connection, type_: str, payload: dict) -> None:
+    conn.execute(
+        "INSERT INTO domain_events(type, payload, created_at) VALUES (?,?,?)",
+        (type_, json.dumps(payload, ensure_ascii=False), now_iso()),
+    )
