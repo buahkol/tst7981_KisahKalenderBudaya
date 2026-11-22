@@ -1,0 +1,156 @@
+import os
+import tempfile
+
+os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["BOOTSTRAP_CURATOR_EMAIL"] = "kurator@test.id"
+os.environ["BOOTSTRAP_CURATOR_PASSWORD"] = "kurator-rahasia"
+os.environ["LLM_BASE_URL"] = ""
+os.environ["DEEPSEEK_API_KEY"] = ""
+
+import pytest  # noqa: E402
+from fastapi.testclient import TestClient  # noqa: E402
+
+from app import ai  # noqa: E402
+from app.config import settings  # noqa: E402
+from app.main import app  # noqa: E402
+
+BODY = ("Di Kampung Jelekong ada kisah tentang seorang penabuh kendang yang setiap malam Jumat "
+        "memainkan irama untuk menenangkan sawah. Warga percaya iramanya membuat padi tumbuh subur "
+        "dan hama menjauh, sehingga sampai kini kendang tua itu masih disimpan di balai kampung.")
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(scope="module")
+def tokens(client):
+    r = client.post("/api/auth/register", json={"email": "warga@test.id", "password": "warga-rahasia",
+                                                 "display_name": "Warga Jelekong", "home_region_code": "32.04.32"})
+    assert r.status_code == 201, r.text
+    contrib = r.json()["access_token"]
+    cur = client.post("/api/auth/login", json={"email": "kurator@test.id", "password": "kurator-rahasia"}).json()
+    return {"contrib": contrib, "curator": cur["access_token"]}
+
+
+def test_health_and_seed(client):
+    h = client.get("/health").json()
+    assert h["stories"] >= 15 and h["events"] >= 10
+    regs = client.get("/api/regions").json()["items"]
+    assert sum(len(r["region_codes"]) for r in regs) == 77
+
+
+def test_submission_validation(client, tokens):
+    r = client.post("/api/submissions?submit=true", headers=auth(tokens["contrib"]),
+                    json={"region_code": "32.04.32", "type": "legenda", "title": "Pendek", "body": "terlalu pendek"})
+    assert r.status_code == 422
+    errors = r.json()["detail"]["errors"]
+    assert any("150" in e for e in errors) and any("sumber" in e for e in errors)
+
+
+def test_full_flow_without_ai(client, tokens):
+    r = client.post("/api/submissions?submit=true", headers=auth(tokens["contrib"]),
+                    json={"region_code": "32.04.32", "type": "legenda", "title": "Kendang Penenang Sawah",
+                          "body": BODY, "oral_knowledge": True, "lat": -7.0, "lon": 107.65})
+    assert r.status_code == 201, r.text
+    sid = r.json()["id"]
+    sub = client.get(f"/api/submissions/{sid}", headers=auth(tokens["contrib"])).json()
+    assert sub["status"] == "in_review"
+    assert sub["ai_status"] == "failed" and sub["ai_assist"]["engine"] == "none"  # tetap masuk antrian manual
+
+    # kontributor tidak boleh membuka antrian
+    assert client.get("/api/review-queue", headers=auth(tokens["contrib"])).status_code == 403
+    queue = client.get("/api/review-queue", headers=auth(tokens["curator"])).json()["items"]
+    assert any(i["id"] == sid for i in queue)
+
+    # alasan wajib untuk minta revisi
+    r = client.post(f"/api/review-queue/{sid}/decision", headers=auth(tokens["curator"]),
+                    json={"decision": "needs_revision"})
+    assert r.status_code == 422
+    r = client.post(f"/api/review-queue/{sid}/decision", headers=auth(tokens["curator"]),
+                    json={"decision": "needs_revision", "reason": "Tambahkan nama narasumber"})
+    assert r.json()["status"] == "needs_revision"
+
+    r = client.patch(f"/api/submissions/{sid}", headers=auth(tokens["contrib"]),
+                     json={"sources": [{"kind": "wawancara_warga", "url_or_ref": "Abah Odin, 2026"}]})
+    assert r.json()["status"] == "draft"
+    assert client.post(f"/api/submissions/{sid}/submit", headers=auth(tokens["contrib"])).json()["status"] == "in_review"
+
+    r = client.post(f"/api/review-queue/{sid}/decision", headers=auth(tokens["curator"]),
+                    json={"decision": "published", "summary": "Kendang tua penenang sawah di Jelekong."})
+    assert r.status_code == 200, r.text
+    story_id = r.json()["story_id"]
+
+    story = client.get(f"/api/stories/{story_id}").json()
+    assert story["local_label"] is True and story["origin"] == "community"
+    assert story["read_count_7d"] == 1
+
+    client.post(f"/api/stories/{story_id}/save", headers=auth(tokens["contrib"]))
+    client.post(f"/api/stories/{story_id}/save", headers=auth(tokens["contrib"]))  # idempoten
+    story = client.get(f"/api/stories/{story_id}?count_read=false").json()
+    assert story["save_count"] == 1 and story["popularity"] == 1 + 3 * 1
+
+    near = client.get("/api/stories/nearby?lat=-7.0&lon=107.65&radius_km=3").json()["items"]
+    assert any(i["id"] == story_id for i in near)
+    saved = client.get("/api/me/saved", headers=auth(tokens["contrib"])).json()["items"]
+    assert saved[0]["id"] == story_id
+
+
+def test_ai_assist_and_duplicate_rule(client, tokens, monkeypatch):
+    async def fake_chat(base_url, model, key, timeout, title, body):
+        return {"tidied_body": body.replace("tendang", "menendang"), "summary": "Ringkasan uji.", "flags": []}
+
+    monkeypatch.setattr(settings, "llm_base_url", "http://laptop:8080/v1")
+    monkeypatch.setattr(ai, "_chat", fake_chat)
+    body = ("Sangkuriang jatuh cinta kepada Dayang Sumbi dan diminta membendung Citarum serta membuat perahu "
+            "dalam satu malam. Dayang Sumbi membuat ayam berkokok sehingga Sangkuriang gagal, lalu ia tendang "
+            "perahu itu hingga tertelungkup menjadi Gunung Tangkuban Parahu.")
+    r = client.post("/api/submissions?submit=true", headers=auth(tokens["contrib"]),
+                    json={"region_code": "32.17.02", "type": "legenda", "title": "Asal Tangkuban Parahu",
+                          "body": body, "sources": [{"kind": "buku", "url_or_ref": "Cerita Rakyat Priangan"}]})
+    sid = r.json()["id"]
+    sub = client.get(f"/api/submissions/{sid}", headers=auth(tokens["curator"])).json()
+    assert sub["ai_assist"]["engine"] == "local"
+    dups = sub["ai_assist"]["duplicate_candidates"]
+    assert dups and dups[0]["story_id"] == "sty_seed01"
+
+    r = client.post(f"/api/review-queue/{sid}/decision", headers=auth(tokens["curator"]),
+                    json={"decision": "published"})
+    assert r.status_code == 422  # duplikat wajib diputuskan
+    r = client.post(f"/api/review-queue/{sid}/decision", headers=auth(tokens["curator"]),
+                    json={"decision": "published", "reason": "duplikat",
+                          "duplicate_resolution": {"kind": "duplicate", "story_id": "sty_seed01"}})
+    assert r.json()["status"] == "rejected"
+
+
+def test_daily_limit(client):
+    r = client.post("/api/auth/register", json={"email": "rajin@test.id", "password": "rajin-rahasia",
+                                                 "display_name": "Rajin"})
+    tok = r.json()["access_token"]
+    payload = {"region_code": "32.73.19", "type": "kuliner", "title": "Kisah", "body": BODY, "oral_knowledge": True}
+    codes = [client.post("/api/submissions?submit=true", headers=auth(tok), json=payload).status_code
+             for _ in range(6)]
+    assert codes[:5] == [201] * 5 and codes[5] == 429
+
+
+def test_events(client, tokens):
+    r = client.get("/api/events?from=2027-04-01&to=2027-04-30&region_code=32.73.19").json()
+    kaa = [i for i in r["items"] if "Asia Afrika" in i["name"]]
+    assert kaa and kaa[0]["start_date"] == "2027-04-24" and kaa[0]["date_confirmed"] is False
+    big = client.get("/api/events?from=2026-01-01&to=2026-12-31&min_attendance=20000").json()["items"]
+    assert all(i["expected_attendance"] >= 20000 for i in big)
+
+    ev = {"region_code": "32.17.01", "name": "Festival Uji", "start_date": "2026-12-01", "end_date": "2026-12-02",
+          "lat": -6.81, "lon": 107.61, "location_text": "Lembang", "setting": "outdoor", "expected_attendance": 100}
+    assert client.post("/api/events", headers=auth(tokens["contrib"]), json=ev).status_code == 403
+    r = client.post("/api/events", headers=auth(tokens["curator"]), json=ev)
+    assert r.status_code == 201
+    near = client.get("/api/events?lat=-6.81&lon=107.61&radius_km=2&from=2026-11-25&to=2026-12-31").json()["items"]
+    assert near[0]["name"] == "Festival Uji"
+    assert any(i["type"] == "EventScheduled" for i in client.get("/api/feed").json()["items"])
