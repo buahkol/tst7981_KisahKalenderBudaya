@@ -1,0 +1,34 @@
+# systemd user unit untuk mesin AI utama (llama.cpp) di laptop tim.
+# Pasang di laptop AI (bukan di STB):
+#   mkdir -p ~/kkb-llm ~/.config/systemd/user
+#   (umask 077; openssl rand -hex 24 > ~/kkb-llm/api-key)      # isi yang sama -> LLM_API_KEY di .env STB
+#   cp kkb-llm.service ~/.config/systemd/user/
+#   systemctl --user daemon-reload && systemctl --user enable --now kkb-llm.service
+#   sudo loginctl enable-linger $USER                           # tetap jalan walau tidak ada sesi login
+#
+# Sesuaikan --host dengan IP Tailscale laptop (tailscale ip -4) dan -m dengan lokasi model.
+#
+# Catatan tuning (RTX 4060 Laptop 8 GB, RAM 19 GB, Air-26B-A4B MoE ~13,5 GB):
+#   --fit on                  expert MoE yang tidak muat di VRAM otomatis dipindah ke CPU
+#   --load-mode none          tanpa mmap untuk tensor di CPU (+~10% token/detik)
+#   --reasoning off           mode berpikir Gemma 4 dimatikan, tidak perlu untuk perapian ejaan
+#   --spec-type ngram-simple  hasil rapi hampir sama dengan teks masukan, jadi draf diambil dari prompt:
+#                             isi 2.900 karakter turun dari ~31 s menjadi ~19 s
+#   -c 4096 -np 1             satu permintaan sekaligus; prompt + jawaban terpanjang < 2.000 token
+[Unit]
+Description=llama-server Air-26B-A4B untuk Kisah & Kalender Budaya (Bantuan Kurasi AI)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/bin/llama-server \
+  -m /mnt/storage/models/Air-26B-A4B/Air-26B-A4B.gguf --alias air-26b-a4b \
+  --host 100.127.123.124 --port 8090 --api-key-file %h/kkb-llm/api-key \
+  -c 4096 -np 1 -fa on --fit on --fit-target 256 --load-mode none \
+  --jinja --reasoning off \
+  --spec-type ngram-simple --spec-ngram-simple-size-n 4 --spec-ngram-simple-size-m 16
+Restart=on-failure
+RestartSec=10
+
+[Install]
+WantedBy=default.target

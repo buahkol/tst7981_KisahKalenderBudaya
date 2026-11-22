@@ -177,13 +177,36 @@ curl https://<nama>.stei.fun/health
 
 ### 6. llama.cpp di laptop
 
+Model: **Air-26B-A4B** (turunan Gemma 4 26B-A4B, MoE, GGUF ~13,5 GB). Chat template sudah tertanam di GGUF,
+jadi cukup `--jinja`. Unit systemd lengkap beserta catatan tuning ada di `deploy/llm/kkb-llm.service`:
+
 ```bash
-# contoh: model 7–8B kuantisasi Q4 muat di VRAM 8 GB
-llama-server -m qwen2.5-7b-instruct-q4_k_m.gguf --host 0.0.0.0 --port 8080 -ngl 99 -c 4096
+# di laptop AI
+mkdir -p ~/kkb-llm ~/.config/systemd/user
+(umask 077; openssl rand -hex 24 > ~/kkb-llm/api-key)
+cp deploy/llm/kkb-llm.service ~/.config/systemd/user/     # sesuaikan --host (tailscale ip -4) dan -m
+systemctl --user daemon-reload && systemctl --user enable --now kkb-llm.service
+sudo loginctl enable-linger $USER
 ```
 
-Di `.env` STB: `LLM_BASE_URL=http://<ip-tailscale-laptop>:8080/v1`. Cek dari STB:
-`curl http://<ip-tailscale-laptop>:8080/v1/models`. Status mesin AI terakhir terlihat di `/health`.
+Di `.env` STB:
+
+```
+LLM_BASE_URL=http://<ip-tailscale-laptop>:8090/v1
+LLM_MODEL=air-26b-a4b
+LLM_API_KEY=<isi ~/kkb-llm/api-key>
+```
+
+Cek dari STB: `curl -H "Authorization: Bearer <key>" http://<ip-tailscale-laptop>:8090/v1/models`.
+Status mesin AI terakhir terlihat di `/health`.
+
+Waktu saran AI yang terukur (RTX 4060 Laptop 8 GB): isi 1.400 karakter ±14 s, isi 2.900 karakter dengan sedikit
+salah ketik ±19 s. Isi panjang yang penuh salah ketik (>2.000 karakter) bisa melewati `LLM_TIMEOUT=20` dan beralih
+ke DeepSeek atau tanpa AI, sesuai urutan fallback di PRD.
+
+Perapian ejaan dijaga di `domain.tidy_rejection_reason`: hasil AI dibuang (`ai_assist.tidy_rejected_reason`)
+bila panjangnya berubah lebih dari 15% atau kemiripannya dengan teks asli di bawah 0,85, supaya AI tidak bisa
+menulis ulang atau membuang bagian kisah. Teks asli kontributor selalu disimpan.
 
 ### Operasional
 
