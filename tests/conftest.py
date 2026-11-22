@@ -1,0 +1,10 @@
+"""Lingkungan uji. Diset sebelum modul app diimpor, karena app.config.settings dibuat saat impor."""
+import os
+import tempfile
+
+os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["BOOTSTRAP_CURATOR_EMAIL"] = "kurator@test.id"
+os.environ["BOOTSTRAP_CURATOR_PASSWORD"] = "kurator-rahasia"
+os.environ["LLM_BASE_URL"] = ""
+os.environ["LLM_API_KEY"] = ""
+os.environ["DEEPSEEK_API_KEY"] = ""

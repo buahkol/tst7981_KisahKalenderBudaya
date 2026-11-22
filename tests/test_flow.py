@@ -1,18 +1,10 @@
-import os
-import tempfile
+# Variabel lingkungan uji diset di tests/conftest.py
+import pytest
+from fastapi.testclient import TestClient
 
-os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
-os.environ["BOOTSTRAP_CURATOR_EMAIL"] = "kurator@test.id"
-os.environ["BOOTSTRAP_CURATOR_PASSWORD"] = "kurator-rahasia"
-os.environ["LLM_BASE_URL"] = ""
-os.environ["DEEPSEEK_API_KEY"] = ""
-
-import pytest  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
-
-from app import ai  # noqa: E402
-from app.config import settings  # noqa: E402
-from app.main import app  # noqa: E402
+from app import ai
+from app.config import settings
+from app.main import app
 
 BODY = ("Di Kampung Jelekong ada kisah tentang seorang penabuh kendang yang setiap malam Jumat "
         "memainkan irama untuk menenangkan sawah. Warga percaya iramanya membuat padi tumbuh subur "
@@ -154,3 +146,15 @@ def test_events(client, tokens):
     near = client.get("/api/events?lat=-6.81&lon=107.61&radius_km=2&from=2026-11-25&to=2026-12-31").json()["items"]
     assert near[0]["name"] == "Festival Uji"
     assert any(i["type"] == "EventScheduled" for i in client.get("/api/feed").json()["items"])
+
+
+def test_authenticated_requests_survive_thread_switches(client, tokens):
+    # Layar Profil memanggil beberapa endpoint sekaligus. get_db, current_user dan endpoint berjalan di
+    # thread pool, jadi satu koneksi berpindah thread; dulu ini memicu
+    # "SQLite objects created in a thread can only be used in that same thread" -> HTTP 500 acak.
+    from concurrent.futures import ThreadPoolExecutor
+    h = auth(tokens["curator"])
+    paths = ["/api/me/saved", "/api/review-queue", "/api/submissions"] * 20
+    with ThreadPoolExecutor(8) as ex:
+        codes = list(ex.map(lambda p: client.get(p, headers=h).status_code, paths))
+    assert codes == [200] * len(paths)
