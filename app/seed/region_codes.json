@@ -1,0 +1,464 @@
+[
+ {
+  "code": "32.04.05",
+  "name": "Cileunyi",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.06",
+  "name": "Cimenyan",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_utara"
+ },
+ {
+  "code": "32.04.07",
+  "name": "Cilengkrang",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_utara"
+ },
+ {
+  "code": "32.04.08",
+  "name": "Bojongsoang",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.09",
+  "name": "Margahayu",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.10",
+  "name": "Margaasih",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.11",
+  "name": "Katapang",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.12",
+  "name": "Dayeuhkolot",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.13",
+  "name": "Banjaran",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.14",
+  "name": "Pameungpeuk",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.15",
+  "name": "Pangalengan",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.16",
+  "name": "Arjasari",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.17",
+  "name": "Cimaung",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.25",
+  "name": "Cicalengka",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.26",
+  "name": "Nagreg",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.27",
+  "name": "Cikancung",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.28",
+  "name": "Rancaekek",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.29",
+  "name": "Ciparay",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.30",
+  "name": "Pacet",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.31",
+  "name": "Kertasari",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.32",
+  "name": "Baleendah",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.33",
+  "name": "Majalaya",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.34",
+  "name": "Solokanjeruk",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.35",
+  "name": "Paseh",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.36",
+  "name": "Ibun",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_timur"
+ },
+ {
+  "code": "32.04.37",
+  "name": "Soreang",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.38",
+  "name": "Pasirjambu",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.39",
+  "name": "Ciwidey",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.40",
+  "name": "Rancabali",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.44",
+  "name": "Cangkuang",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.04.46",
+  "name": "Kutawaringin",
+  "kabkota": "Kabupaten Bandung",
+  "cultural_region_id": "reg_bandung_selatan"
+ },
+ {
+  "code": "32.17.01",
+  "name": "Lembang",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_utara"
+ },
+ {
+  "code": "32.17.02",
+  "name": "Parongpong",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_utara"
+ },
+ {
+  "code": "32.17.03",
+  "name": "Cisarua",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_utara"
+ },
+ {
+  "code": "32.17.04",
+  "name": "Cikalongwetan",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.05",
+  "name": "Cipeundeuy",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.06",
+  "name": "Ngamprah",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.07",
+  "name": "Cipatat",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.08",
+  "name": "Padalarang",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.09",
+  "name": "Batujajar",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.10",
+  "name": "Cihampelas",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.11",
+  "name": "Cililin",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.12",
+  "name": "Cipongkor",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.13",
+  "name": "Rongga",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.14",
+  "name": "Sindangkerta",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.15",
+  "name": "Gununghalu",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.17.16",
+  "name": "Saguling",
+  "kabkota": "Kabupaten Bandung Barat",
+  "cultural_region_id": "reg_bandung_barat"
+ },
+ {
+  "code": "32.73.01",
+  "name": "Sukasari",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.02",
+  "name": "Coblong",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.03",
+  "name": "Babakan Ciparay",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.04",
+  "name": "Bojongloa Kaler",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.05",
+  "name": "Andir",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.06",
+  "name": "Cicendo",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.07",
+  "name": "Sukajadi",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.08",
+  "name": "Cidadap",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.09",
+  "name": "Bandung Wetan",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.10",
+  "name": "Astanaanyar",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.11",
+  "name": "Regol",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.12",
+  "name": "Batununggal",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.13",
+  "name": "Lengkong",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.14",
+  "name": "Cibeunying Kidul",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.15",
+  "name": "Bandung Kulon",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.16",
+  "name": "Kiaracondong",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.17",
+  "name": "Bojongloa Kidul",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.18",
+  "name": "Cibeunying Kaler",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.19",
+  "name": "Sumur Bandung",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.20",
+  "name": "Antapani",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.21",
+  "name": "Bandung Kidul",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.22",
+  "name": "Buahbatu",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.23",
+  "name": "Rancasari",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.24",
+  "name": "Arcamanik",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.25",
+  "name": "Cibiru",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.26",
+  "name": "Ujungberung",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.27",
+  "name": "Gedebage",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.28",
+  "name": "Panyileukan",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.29",
+  "name": "Cinambo",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ },
+ {
+  "code": "32.73.30",
+  "name": "Mandalajati",
+  "kabkota": "Kota Bandung",
+  "cultural_region_id": "reg_bandung_kota"
+ }
+]

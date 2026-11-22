@@ -1,0 +1,32 @@
+[
+ {
+  "id": "reg_bandung_kota",
+  "name": "Bandung Kota",
+  "parent": "Priangan",
+  "summary": "Pusat kota kolonial dan Konferensi Asia Afrika, kampung kota, kuliner, serta seni Sunda modern seperti angklung dan jaipongan."
+ },
+ {
+  "id": "reg_bandung_utara",
+  "name": "Bandung Utara",
+  "parent": "Priangan",
+  "summary": "Lereng Tangkuban Parahu dan Burangrang: legenda Sangkuriang, perkebunan, dan kawasan hutan raya."
+ },
+ {
+  "id": "reg_bandung_selatan",
+  "name": "Bandung Selatan",
+  "parent": "Priangan",
+  "summary": "Dataran tinggi Ciwidey dan Pangalengan, perkebunan teh, situ dan kawah, serta pusat wayang golek di Jelekong."
+ },
+ {
+  "id": "reg_bandung_timur",
+  "name": "Bandung Timur",
+  "parent": "Priangan",
+  "summary": "Majalaya, Cicalengka, dan Rancaekek: kota tekstil, hulu Citarum, dan jalur Nagreg."
+ },
+ {
+  "id": "reg_bandung_barat",
+  "name": "Bandung Barat",
+  "parent": "Priangan",
+  "summary": "Padalarang, Cipatat, dan Saguling: karst Citatah, Gua Pawon, dan jejak danau Bandung purba."
+ }
+]
