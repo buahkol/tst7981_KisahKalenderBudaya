@@ -20,9 +20,12 @@ class Settings:
         self.bootstrap_curator_password = _env("BOOTSTRAP_CURATOR_PASSWORD")
 
         # Mesin AI: llama.cpp di laptop (via Tailscale) -> DeepSeek -> tanpa AI
-        self.llm_base_url = _env("LLM_BASE_URL")  # mis. http://100.x.y.z:8080/v1
+        self.llm_base_url = _env("LLM_BASE_URL")  # mis. http://100.x.y.z:8090/v1
         self.llm_model = _env("LLM_MODEL", "local")
+        self.llm_api_key = _env("LLM_API_KEY")  # dikirim sebagai Bearer jika llama-server memakai --api-key
         self.llm_timeout = float(_env("LLM_TIMEOUT", "20"))
+        # Isi 3.000 karakter + ringkasan + bungkus JSON butuh sekitar 900 token, beri ruang lebih
+        self.llm_max_tokens = int(_env("LLM_MAX_TOKENS", "2500"))
         self.deepseek_api_key = _env("DEEPSEEK_API_KEY")
         self.deepseek_base_url = _env("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
         self.deepseek_model = _env("DEEPSEEK_MODEL", "deepseek-chat")

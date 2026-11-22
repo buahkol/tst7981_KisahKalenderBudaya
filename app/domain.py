@@ -1,4 +1,5 @@
 """Aturan domain: validasi kiriman, CurationPolicy, PopularityPolicy, util lokasi."""
+import difflib
 import json
 import math
 import re
@@ -48,6 +49,27 @@ def check_daily_limit(conn, author_id: str, limit: int) -> None:
 def truncate_words(text: str, n: int = SUMMARY_MAX_WORDS) -> str:
     words = re.split(r"\s+", (text or "").strip())
     return " ".join(words[:n]) + ("…" if len(words) > n else "")
+
+
+# Perapian AI hanya boleh membetulkan ejaan dan tanda baca (aturan bisnis 5). Teks yang berubah
+# terlalu jauh dianggap tulisan ulang dan dibuang, sehingga kurator hanya melihat teks asli.
+TIDY_MIN_SIMILARITY = 0.85
+TIDY_MAX_LENGTH_DRIFT = 0.15
+
+
+def tidy_rejection_reason(original: str, tidied: str | None) -> str | None:
+    """Kembalikan alasan jika tidied_body bukan sekadar perapian dari original, atau None jika layak."""
+    if not tidied:
+        return None
+    n_orig, n_tidy = len(original), len(tidied)
+    if n_tidy < BODY_MIN or n_tidy > BODY_MAX:
+        return f"panjang hasil rapi {n_tidy} karakter, di luar {BODY_MIN} sampai {BODY_MAX}"
+    if abs(n_tidy - n_orig) > TIDY_MAX_LENGTH_DRIFT * n_orig:
+        return f"panjang berubah dari {n_orig} menjadi {n_tidy} karakter (ada bagian yang hilang atau ditambah)"
+    ratio = difflib.SequenceMatcher(None, original, tidied, autojunk=False).ratio()
+    if ratio < TIDY_MIN_SIMILARITY:
+        return f"kemiripan dengan teks asli hanya {ratio:.2f} (kalimat ditulis ulang)"
+    return None
 
 
 def curation_check(sub: dict, curator: dict, decision: str, duplicate_resolution: dict | None) -> None:
