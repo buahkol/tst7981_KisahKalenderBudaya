@@ -1,0 +1,44 @@
+# Kisah & Kalender Budaya: gateway nginx + core + Cloudflare Tunnel
+# Total limit RAM ~400 MB, sisa RAM STB untuk OS dan Docker.
+services:
+  core:
+    build: .
+    image: kkb-core:latest
+    restart: unless-stopped
+    env_file: .env
+    volumes:
+      - kkb-data:/srv/data   # volume Docker (izin file otomatis benar)
+    mem_limit: 256m
+    cpus: 1.0
+    expose:
+      - "8000"
+    logging: &logs
+      driver: json-file
+      options: { max-size: "5m", max-file: "2" }
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on: [core]
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    ports:
+      - "8080:80"   # untuk tes di jaringan lokal: http://<ip-stb>:8080
+    mem_limit: 64m
+    cpus: 0.5
+    logging: *logs
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    restart: unless-stopped
+    depends_on: [nginx]
+    command: tunnel --no-autoupdate run
+    environment:
+      - TUNNEL_TOKEN=${CLOUDFLARE_TUNNEL_TOKEN}
+    mem_limit: 64m
+    cpus: 0.25
+    logging: *logs
+    profiles: ["tunnel"]   # aktifkan dengan: docker compose --profile tunnel up -d
+
+volumes:
+  kkb-data:
