@@ -1,0 +1,134 @@
+"""Aturan domain: validasi kiriman, CurationPolicy, PopularityPolicy, util lokasi."""
+import json
+import math
+import re
+from datetime import date, datetime, timedelta, timezone
+
+from fastapi import HTTPException
+
+STORY_TYPES = {"legenda", "sejarah", "tradisi", "kuliner"}
+SUB_STATUSES = {"draft", "in_review", "published", "rejected", "needs_revision"}
+DECISIONS = {"published", "rejected", "needs_revision"}
+EVENT_SETTINGS = {"outdoor", "indoor"}
+RECURRENCES = {"annual", "once"}
+BODY_MIN, BODY_MAX = 150, 3000
+SUMMARY_MAX_WORDS = 80
+SAVE_WEIGHT = 3
+
+
+# ---------- Kontribusi ----------
+def validate_for_submit(sub: dict) -> None:
+    """Syarat kiriman sebelum masuk in_review (lihat makalah DDD bagian a)."""
+    errors = []
+    if not sub["title"] or not sub["title"].strip():
+        errors.append("Judul wajib diisi")
+    if not sub["region_code"]:
+        errors.append("Wilayah wajib dipilih")
+    n = len(sub["body"] or "")
+    if n < BODY_MIN or n > BODY_MAX:
+        errors.append(f"Isi kisah harus {BODY_MIN} sampai {BODY_MAX} karakter (sekarang {n})")
+    sources = sub["sources"] if isinstance(sub["sources"], list) else json.loads(sub["sources"] or "[]")
+    if not sources and not sub["oral_knowledge"]:
+        errors.append("Cantumkan minimal satu sumber atau tandai sebagai pengetahuan lisan warga")
+    if errors:
+        raise HTTPException(422, {"code": "submission_invalid", "errors": errors})
+
+
+def check_daily_limit(conn, author_id: str, limit: int) -> None:
+    since = (datetime.now(timezone.utc) - timedelta(days=1)).replace(microsecond=0).isoformat()
+    n = conn.execute(
+        "SELECT COUNT(*) FROM story_submissions WHERE author_id=? AND submitted_at>=?",
+        (author_id, since),
+    ).fetchone()[0]
+    if n >= limit:
+        raise HTTPException(429, {"code": "daily_limit", "message": f"Batas {limit} kiriman per 24 jam tercapai"})
+
+
+# ---------- Kurasi ----------
+def truncate_words(text: str, n: int = SUMMARY_MAX_WORDS) -> str:
+    words = re.split(r"\s+", (text or "").strip())
+    return " ".join(words[:n]) + ("…" if len(words) > n else "")
+
+
+def curation_check(sub: dict, curator: dict, decision: str, duplicate_resolution: dict | None) -> None:
+    """CurationPolicy: hanya kurator, bukan kiriman sendiri, duplikat wajib diputuskan."""
+    if curator["role"] != "curator":
+        raise HTTPException(403, "Khusus kurator budaya")
+    if sub["status"] != "in_review":
+        raise HTTPException(409, f"Kiriman berstatus {sub['status']}, bukan in_review")
+    if sub["author_id"] == curator["id"]:
+        raise HTTPException(403, "Kurator tidak boleh memutuskan kirimannya sendiri")
+    if decision not in DECISIONS:
+        raise HTTPException(422, f"Keputusan harus salah satu dari {sorted(DECISIONS)}")
+    ai = json.loads(sub["ai_assist"]) if sub["ai_assist"] else {}
+    if ai.get("duplicate_candidates") and decision == "published":
+        if not duplicate_resolution or duplicate_resolution.get("kind") not in {"distinct", "linked"}:
+            raise HTTPException(422, {
+                "code": "duplicate_unresolved",
+                "message": "Ada kandidat duplikat. Isi duplicate_resolution.kind = distinct atau linked",
+            })
+
+
+# ---------- Arsip & Popularitas ----------
+def recompute_popularity(conn, story_id: str | None = None) -> None:
+    """PopularityPolicy: popularity = read_count_7d + 3 x save_count."""
+    since = (date.today() - timedelta(days=6)).isoformat()
+    where, args = ("WHERE id=?", (story_id,)) if story_id else ("", ())
+    conn.execute(
+        f"""UPDATE stories SET
+              read_count_7d = COALESCE((SELECT SUM(n) FROM story_reads_daily r
+                                        WHERE r.story_id = stories.id AND r.day >= ?), 0),
+              save_count = (SELECT COUNT(*) FROM saved_stories s WHERE s.story_id = stories.id)
+            {where}""",
+        (since, *args),
+    )
+    conn.execute(f"UPDATE stories SET popularity = read_count_7d + {SAVE_WEIGHT} * save_count {where}", args)
+
+
+# ---------- Lokasi ----------
+def haversine_km(lat1, lon1, lat2, lon2) -> float:
+    r = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(math.sqrt(a))
+
+
+def bbox(lat: float, lon: float, radius_km: float):
+    dlat = radius_km / 111.0
+    dlon = radius_km / (111.0 * max(math.cos(math.radians(lat)), 0.01))
+    return lat - dlat, lat + dlat, lon - dlon, lon + dlon
+
+
+def validate_point(lat, lon, required: bool = False) -> None:
+    if lat is None and lon is None:
+        if required:
+            raise HTTPException(422, "Lokasi (lat, lon) wajib diisi")
+        return
+    if lat is None or lon is None or not (-90 <= lat <= 90) or not (-180 <= lon <= 180):
+        raise HTTPException(422, "Koordinat tidak valid (WGS84)")
+
+
+# ---------- Kalender ----------
+def _shift_year(d: date, year: int) -> date:
+    try:
+        return d.replace(year=year)
+    except ValueError:  # 29 Feb
+        return d.replace(year=year, day=28)
+
+
+def occurrences(ev: dict, frm: date, to: date):
+    """Kembalikan kemunculan acara yang beririsan dengan [frm, to].
+    Acara tahunan diproyeksikan ke tahun yang diminta; date_confirmed=False
+    jika tanggalnya hasil proyeksi (kurator perlu memperbarui tiap tahun)."""
+    start, end = date.fromisoformat(ev["start_date"]), date.fromisoformat(ev["end_date"])
+    if ev["recurrence"] != "annual":
+        if start <= to and end >= frm:
+            yield start, end, True
+        return
+    span = end - start
+    for y in range(frm.year - 1, to.year + 1):
+        s = _shift_year(start, y)
+        e = s + span
+        if s <= to and e >= frm:
+            yield s, e, y == start.year
