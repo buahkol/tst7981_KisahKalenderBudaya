@@ -1,0 +1,204 @@
+# Kisah & Kalender Budaya
+
+Layanan inti (core) Kisah & Kalender Budaya untuk ekosistem **Jelajah Nusantara** (Tubes II3160 TST × II3140 PWAM, ITB).
+Kisah budaya hasil crowdsourcing warga yang dikurasi (kirim → saran AI → kurator → terbit) dan kalender acara budaya Bandung Raya.
+
+- **Stack**: FastAPI (Python 3.12) + SQLite (WAL, FTS5), nginx sebagai gateway, Cloudflare Tunnel untuk `<nama>.stei.fun`.
+- **Jejak memori** (diukur): core ±40 MB, nginx ±3 MB. Image core ±205 MB.
+- **AI**: `llama-server` (llama.cpp) di laptop tim lewat Tailscale → DeepSeek API → tanpa AI (kiriman tetap masuk antrian manual). AI hanya memberi saran, tidak pernah menerbitkan.
+- **Dokumentasi API**: `/docs` (Swagger) dan `docs/openapi.json`.
+
+## Arsitektur
+
+```
+ Aplikasi Expo / layanan lain
+            │ HTTPS
+            ▼
+ Cloudflare Tunnel (<nama>.stei.fun)      ← tanpa membuka port di router
+            │
+ ┌──────────── STB HG680P (Armbian, Docker) ─────────────┐
+ │ nginx :8080  (64 MB, 0.5 CPU, rate limit)             │
+ │    │                                                   │
+ │    ▼                                                   │
+ │ core FastAPI :8000 (256 MB, 1 CPU) ── SQLite (volume)  │
+ └────────────────────────┬──────────────────────────────┘
+                          │ Tailscale (opsional, untuk saran AI)
+                          ▼
+            llama.cpp di laptop → DeepSeek API → antrian manual
+```
+
+Layanan tetap berjalan penuh tanpa AI: kiriman langsung masuk antrian kurator dengan ringkasan otomatis (potongan 80 kata).
+
+## Cara mendapat akses
+
+- **Endpoint baca** (kisah, acara, wilayah) publik, tanpa token, dibatasi 10 request/detik per IP.
+- **Pengguna aplikasi**: daftar lewat `POST /api/auth/register`, lalu pakai `access_token` sebagai `Authorization: Bearer <token>`.
+- **Kurator**: akun kurator pertama dibuat dari `.env`, kurator lain diangkat lewat `POST /api/users/{id}/role?role=curator`.
+- **Antar-server**: header `X-API-Key` (minta ke tim kami).
+
+## Contoh request
+
+```bash
+BASE=https://<nama>.stei.fun
+
+# kisah terpopuler di Bandung Kota
+curl "$BASE/api/stories?cultural_region=reg_bandung_kota&sort=popular&limit=5"
+
+# untuk Jelajah Rute: ringkasan kisah per kecamatan + acara pada tanggal perjalanan
+curl "$BASE/api/stories/summaries?region_codes=32.73.19,32.17.01"
+curl "$BASE/api/events?region_code=32.73.19&from=2027-04-20&to=2027-04-26"
+
+# untuk NusaJalur: kisah dan acara dalam radius 2 km
+curl "$BASE/api/stories/nearby?lat=-6.9175&lon=107.6093&radius_km=2"
+
+# untuk SIGAP: acara besar (>= 5.000 pengunjung)
+curl "$BASE/api/events?from=2026-12-01&to=2027-03-31&min_attendance=5000"
+
+# daftar, kirim kisah, lalu kurator menerbitkan
+TOKEN=$(curl -s -X POST $BASE/api/auth/register -H 'Content-Type: application/json' \
+  -d '{"email":"warga@mail.id","password":"rahasia123","display_name":"Warga","home_region_code":"32.04.32"}' \
+  | python3 -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
+curl -X POST "$BASE/api/submissions?submit=true" -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"region_code":"32.04.32","type":"tradisi","title":"Kendang Penenang Sawah","body":"<150-3000 karakter>","oral_knowledge":true}'
+curl -X POST "$BASE/api/review-queue/<sub_id>/decision" -H "Authorization: Bearer $KURATOR_TOKEN" \
+  -H 'Content-Type: application/json' -d '{"decision":"published"}'
+```
+
+## Struktur
+
+```
+app/
+  main.py            # FastAPI app, startup (init DB, seed, kurator awal), /health
+  config.py          # semua konfigurasi dari .env
+  db.py              # skema SQLite + FTS5, domain_events (outbox sederhana)
+  auth.py            # JWT (pengguna) dan X-API-Key (antar-server)
+  domain.py          # aturan domain: validasi kiriman, CurationPolicy, PopularityPolicy, kalender
+  ai.py              # Bantuan Kurasi AI + anti-corruption layer ke llama.cpp / DeepSeek, cek duplikat FTS5
+  schemas.py         # request/response
+  routers/
+    account.py       # konteks pengguna: daftar, login, profil, koleksi simpanan
+    curation.py      # konteks Kontribusi + Kurasi
+    archive.py       # konteks Arsip Kisah (+ API untuk Jelajah Rute dan NusaJalur)
+    calendar.py      # konteks Kalender Budaya, wilayah, feed
+  seed/              # 77 kode kecamatan Bandung Raya, 5 wilayah budaya, 20 kisah, 11 acara
+tests/test_flow.py   # tes alur end-to-end
+nginx/nginx.conf     # gateway + rate limit
+docker-compose.yml
+```
+
+## API utama
+
+| Untuk | Endpoint | Auth |
+|---|---|---|
+| Jelajah Rute | `GET /api/stories/summaries?region_codes=32.73.09,32.17.01` | publik |
+| Jelajah Rute | `GET /api/events?region_code=32.73.19&from=2026-12-01&to=2026-12-05` | publik |
+| NusaJalur | `GET /api/stories/nearby?lat=-6.92&lon=107.61&radius_km=2` | publik |
+| NusaJalur | `GET /api/events?lat=-6.92&lon=107.61&radius_km=2&from=…&to=…` | publik |
+| SIGAP | `GET /api/events?from=…&to=…&min_attendance=5000` | publik |
+| Aplikasi | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/me` | – / JWT |
+| Aplikasi | `GET /api/stories?region_code=&cultural_region=&q=&sort=popular`, `GET /api/stories/{id}` | publik |
+| Aplikasi | `POST/DELETE /api/stories/{id}/save`, `GET /api/me/saved` | JWT |
+| Kontributor | `POST /api/submissions?submit=true`, `PATCH /api/submissions/{id}`, `POST /api/submissions/{id}/submit` | JWT |
+| Kurator | `GET /api/review-queue`, `POST /api/review-queue/{id}/decision`, `POST /api/review-queue/{id}/ai-retry` | JWT kurator |
+| Kurator | `POST/PATCH/DELETE /api/events` | JWT kurator |
+| Semua | `GET /api/regions`, `GET /api/regions/codes?q=`, `GET /api/feed?since=` | publik |
+
+Aturan domain yang ditegakkan: isi 150–3.000 karakter, minimal satu sumber atau `oral_knowledge=true`, batas 5 kiriman per 24 jam,
+kontributor tidak bisa menerbitkan kirimannya sendiri, alasan wajib saat tolak atau minta revisi, kandidat duplikat wajib diputuskan
+(`duplicate_resolution.kind` = `distinct`, `linked`, atau `duplicate`), skor populer = dibaca 7 hari + 3 × disimpan,
+label warga lokal jika wilayah budaya kisah sama dengan wilayah budaya asal kontributor.
+Acara `annual` diproyeksikan ke tahun yang diminta dengan `date_confirmed: false` sampai kurator memperbarui tanggalnya.
+
+## Jalankan di laptop (development)
+
+```bash
+pip install -r requirements-dev.txt
+pytest -q
+uvicorn app.main:app --reload        # buka http://localhost:8000/docs
+```
+
+## Setup di STB HG680P
+
+Asumsi: STB sudah berisi Armbian (atau Linux arm64 lain) dan bisa di-SSH dari laptop.
+
+### 1. Cek sistem dan pasang Docker
+
+```bash
+uname -m                  # harus aarch64
+free -h && df -h /
+curl -fsSL https://get.docker.com | sudo sh
+sudo usermod -aG docker $USER   # lalu logout dan login lagi
+docker compose version
+```
+
+### 2. Swap 1 GB (lewati jika `free -h` sudah menunjukkan swap)
+
+```bash
+sudo fallocate -l 1G /swapfile && sudo chmod 600 /swapfile
+sudo mkswap /swapfile && sudo swapon /swapfile
+echo '/swapfile none swap sw 0 0' | sudo tee -a /etc/fstab
+```
+
+### 3. Tailscale (supaya STB bisa memanggil llama.cpp di laptop)
+
+```bash
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo tailscale up
+tailscale ip -4           # catat; lakukan hal yang sama di laptop
+```
+
+### 4. Clone, isi .env, jalankan
+
+```bash
+git clone https://github.com/<akun>/kisah-kalender-budaya.git
+cd kisah-kalender-budaya
+cp .env.example .env
+sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env
+nano .env                 # isi password kurator, LLM_BASE_URL, DEEPSEEK_API_KEY
+docker compose up -d --build
+curl http://localhost:8080/health
+```
+
+Dari laptop di jaringan yang sama: `http://<ip-stb>:8080/docs`.
+
+### 5. Cloudflare Tunnel ke `<nama>.stei.fun`
+
+Jika cloudflared sudah jalan sebagai service di STB (`systemctl status cloudflared`), cukup set Public Hostname di dashboard Cloudflare ke `http://localhost:8080` dan lewati container cloudflared. Jika belum:
+
+
+1. Buat tunnel (atau minta dari asisten) di Cloudflare Zero Trust → Networks → Tunnels, salin token-nya.
+2. Tambahkan Public Hostname `<nama>.stei.fun` → service `http://nginx:80`.
+3. Isi `CLOUDFLARE_TUNNEL_TOKEN` di `.env`, lalu:
+
+```bash
+docker compose --profile tunnel up -d
+curl https://<nama>.stei.fun/health
+```
+
+### 6. llama.cpp di laptop
+
+```bash
+# contoh: model 7–8B kuantisasi Q4 muat di VRAM 8 GB
+llama-server -m qwen2.5-7b-instruct-q4_k_m.gguf --host 0.0.0.0 --port 8080 -ngl 99 -c 4096
+```
+
+Di `.env` STB: `LLM_BASE_URL=http://<ip-tailscale-laptop>:8080/v1`. Cek dari STB:
+`curl http://<ip-tailscale-laptop>:8080/v1/models`. Status mesin AI terakhir terlihat di `/health`.
+
+### Operasional
+
+```bash
+docker compose logs -f core                 # log
+git pull && docker compose up -d --build    # update
+docker compose exec core python -c "import sqlite3;s=sqlite3.connect('/srv/data/kkb.db');b=sqlite3.connect('/srv/data/backup.db');s.backup(b)"
+docker compose cp core:/srv/data/backup.db ./backup-$(date +%F).db   # backup
+```
+
+## Catatan seed
+
+- `app/seed/region_codes.json`: 77 kecamatan Kota Bandung (32.73), Kabupaten Bandung (32.04), dan Kabupaten Bandung Barat (32.17),
+  diambil dari dataset [cahyadsn/wilayah](https://github.com/cahyadsn/wilayah) (Kepmendagri).
+- `app/seed/stories.json`: 20 kisah awal yang disusun dari artikel Wikipedia bahasa Indonesia (CC BY-SA 4.0, tautan ada di `sources`).
+  Teks ditulis ulang secara ringkas. Sebelum demo, kurator sebaiknya mencocokkan fakta dengan artikel aslinya.
+- `app/seed/events.json`: 11 acara. Tanggal dan perkiraan pengunjung adalah perkiraan awal yang perlu diperbarui kurator tiap tahun.
+- Seed hanya dimuat saat tabelnya kosong, jadi aman untuk restart.
