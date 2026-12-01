@@ -3,7 +3,7 @@
 Layanan inti (core) Kisah & Kalender Budaya untuk ekosistem **Jelajah Nusantara** (Tubes II3160 TST × II3140 PWAM, ITB).
 Kisah budaya hasil crowdsourcing warga yang dikurasi (kirim → saran AI → kurator → terbit) dan kalender acara budaya Bandung Raya.
 
-- **Stack**: FastAPI (Python 3.12) + SQLite (WAL, FTS5), nginx sebagai gateway, Cloudflare Tunnel untuk `<nama>.stei.fun`.
+- **Stack**: FastAPI (Python 3.12) + SQLite (WAL, FTS5), nginx sebagai gateway, Cloudflare Tunnel untuk `ciciclaypot.stei.fun`.
 - **Jejak memori** (diukur): core ±40 MB, nginx ±3 MB. Image core ±205 MB.
 - **AI**: `llama-server` (llama.cpp) di laptop tim lewat Tailscale → DeepSeek API → tanpa AI (kiriman tetap masuk antrian manual). AI hanya memberi saran, tidak pernah menerbitkan.
 - **Dokumentasi API**: `/docs` (Swagger) dan `docs/openapi.json`.
@@ -14,7 +14,7 @@ Kisah budaya hasil crowdsourcing warga yang dikurasi (kirim → saran AI → kur
  Aplikasi Expo / layanan lain
             │ HTTPS
             ▼
- Cloudflare Tunnel (<nama>.stei.fun)      ← tanpa membuka port di router
+ Cloudflare Tunnel (ciciclaypot.stei.fun)      ← tanpa membuka port di router
             │
  ┌──────────── STB HG680P (Armbian, Docker) ─────────────┐
  │ nginx :8080  (64 MB, 0.5 CPU, rate limit)             │
@@ -39,7 +39,7 @@ Layanan tetap berjalan penuh tanpa AI: kiriman langsung masuk antrian kurator de
 ## Contoh request
 
 ```bash
-BASE=https://<nama>.stei.fun
+BASE=https://ciciclaypot.stei.fun
 
 # kisah terpopuler di Bandung Kota
 curl "$BASE/api/stories?cultural_region=reg_bandung_kota&sort=popular&limit=5"
@@ -150,8 +150,8 @@ tailscale ip -4           # catat; lakukan hal yang sama di laptop
 ### 4. Clone, isi .env, jalankan
 
 ```bash
-git clone https://github.com/<akun>/kisah-kalender-budaya.git
-cd kisah-kalender-budaya
+git clone https://github.com/buahkol/tst7981_KisahKalenderBudaya.git
+cd tst7981_KisahKalenderBudaya
 cp .env.example .env
 sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env
 nano .env                 # isi password kurator, LLM_BASE_URL, DEEPSEEK_API_KEY
@@ -161,18 +161,19 @@ curl http://localhost:8080/health
 
 Dari laptop di jaringan yang sama: `http://<ip-stb>:8080/docs`.
 
-### 5. Cloudflare Tunnel ke `<nama>.stei.fun`
+### 5. Cloudflare Tunnel ke `ciciclaypot
+.stei.fun`
 
 Jika cloudflared sudah jalan sebagai service di STB (`systemctl status cloudflared`), cukup set Public Hostname di dashboard Cloudflare ke `http://localhost:8080` dan lewati container cloudflared. Jika belum:
 
 
 1. Buat tunnel (atau minta dari asisten) di Cloudflare Zero Trust → Networks → Tunnels, salin token-nya.
-2. Tambahkan Public Hostname `<nama>.stei.fun` → service `http://nginx:80`.
+2. Tambahkan Public Hostname `ciciclaypot.stei.fun` → service `http://nginx:80`.
 3. Isi `CLOUDFLARE_TUNNEL_TOKEN` di `.env`, lalu:
 
 ```bash
 docker compose --profile tunnel up -d
-curl https://<nama>.stei.fun/health
+curl https://ciciclaypot.stei.fun/health
 ```
 
 ### 6. llama.cpp di laptop
