@@ -25,18 +25,22 @@ def load_seed() -> None:
                              "VALUES (:code,:name,:kabkota,:cultural_region_id)", c)
             log.info("Seed wilayah dimuat")
 
-        if not conn.execute("SELECT 1 FROM stories WHERE origin='seed_ai' LIMIT 1").fetchone():
-            ts = now_iso()
-            for s in _load("stories.json"):
-                conn.execute(
-                    "INSERT OR IGNORE INTO stories(id,region_code,lat,lon,type,title,body,summary,sources,origin,"
-                    "author_display,published_at) VALUES (?,?,?,?,?,?,?,?,?, 'seed_ai', ?, ?)",
-                    (s["id"], s["region_code"], s["lat"], s["lon"], s["type"], s["title"], s["body"],
-                     s.get("summary") or truncate_words(s["body"]), json.dumps(s["sources"], ensure_ascii=False),
-                     SEED_AUTHOR, ts),
-                )
+        # Per id, supaya kisah seed yang ditambahkan belakangan ikut masuk ke database yang sudah berjalan.
+        ts = now_iso()
+        added = 0
+        for s in _load("stories.json"):
+            cur = conn.execute(
+                "INSERT OR IGNORE INTO stories(id,region_code,lat,lon,type,title,body,summary,sources,origin,"
+                "author_display,published_at) VALUES (?,?,?,?,?,?,?,?,?, 'seed_ai', ?, ?)",
+                (s["id"], s["region_code"], s["lat"], s["lon"], s["type"], s["title"], s["body"],
+                 s.get("summary") or truncate_words(s["body"]), json.dumps(s["sources"], ensure_ascii=False),
+                 SEED_AUTHOR, ts),
+            )
+            if cur.rowcount:
                 conn.execute("INSERT INTO stories_fts(story_id,title,body) VALUES (?,?,?)", (s["id"], s["title"], s["body"]))
-            log.info("Seed kisah dimuat")
+                added += 1
+        if added:
+            log.info("Seed kisah dimuat: %d baru", added)
 
         if not conn.execute("SELECT 1 FROM cultural_events LIMIT 1").fetchone():
             for e in _load("events.json"):
