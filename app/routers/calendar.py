@@ -4,10 +4,11 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..auth import new_id, require_curator
+from ..auth import current_user, new_id, optional_user, require_curator
 from ..db import emit, get_db, now_iso
-from ..domain import bbox, haversine_km, occurrences, validate_point
-from ..schemas import EventIn, EventPatch, event_out
+from ..domain import (FEATURE_MAX_PER_REGION, PENDING_EVENTS_MAX, bbox, feature_until, haversine_km,
+                      is_featured, occurrences, validate_point)
+from ..schemas import EventDecisionIn, EventIn, EventPatch, FeatureIn, event_out
 
 router = APIRouter(prefix="/api", tags=["kalender & wilayah"])
 
@@ -45,7 +46,7 @@ def list_events(
     end = _parse_date(to, "to") if to else frm + timedelta(days=90)
     if end < frm or (end - frm).days > 400:
         raise HTTPException(422, "Rentang tanggal tidak valid (maks. 400 hari)")
-    where, args = ["1=1"], []
+    where, args = ["e.status='published'"], []
     if region_code:
         where.append("e.region_code=?"); args.append(region_code)
     if cultural_region:
@@ -77,42 +78,123 @@ def list_events(
     return {"from": frm.isoformat(), "to": end.isoformat(), "items": items}
 
 
-@router.get("/events/{event_id}")
-def get_event(event_id: str, conn=Depends(get_db)):
+def _get_event(conn, event_id: str):
     row = conn.execute("SELECT * FROM cultural_events WHERE id=?", (event_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Acara tidak ditemukan")
-    return event_out(row)
+    return row
 
 
-@router.post("/events", status_code=201)
-def create_event(body: EventIn, curator=Depends(require_curator), conn=Depends(get_db)):
-    ev = body.model_dump()
+def _insert_event(conn, ev: dict, user: dict, status: str) -> str:
     _check_event(conn, ev)
     eid = new_id("evt")
     conn.execute(
         "INSERT INTO cultural_events(id,region_code,name,description,start_date,end_date,lat,lon,location_text,"
-        "setting,expected_attendance,recurrence,source_url,created_by,updated_at) "
+        "setting,expected_attendance,recurrence,source_url,created_by,updated_at,status) "
         "VALUES (:id,:region_code,:name,:description,:start_date,:end_date,:lat,:lon,:location_text,:setting,"
-        ":expected_attendance,:recurrence,:source_url,:created_by,:updated_at)",
-        {**ev, "id": eid, "created_by": curator["id"], "updated_at": now_iso()},
+        ":expected_attendance,:recurrence,:source_url,:created_by,:updated_at,:status)",
+        {**ev, "id": eid, "created_by": user["id"], "updated_at": now_iso(), "status": status},
     )
-    emit(conn, "EventScheduled", {"event_id": eid, "region_code": ev["region_code"], "start_date": ev["start_date"]})
-    return event_out(conn.execute("SELECT * FROM cultural_events WHERE id=?", (eid,)).fetchone())
+    return eid
+
+
+def _emit_scheduled(conn, row) -> None:
+    emit(conn, "EventScheduled", {"event_id": row["id"], "region_code": row["region_code"],
+                                  "start_date": row["start_date"]})
+
+
+# ---------- Pengajuan acara oleh pengguna (penyelenggara) ----------
+@router.post("/events/submit", status_code=201, tags=["listing acara"])
+def submit_event(body: EventIn, user=Depends(current_user), conn=Depends(get_db)):
+    """Pengguna mana pun bisa mengajukan acara; acara baru tampil setelah disetujui kurator."""
+    pending = conn.execute("SELECT COUNT(*) FROM cultural_events WHERE created_by=? AND status='in_review'",
+                           (user["id"],)).fetchone()[0]
+    if pending >= PENDING_EVENTS_MAX:
+        raise HTTPException(429, f"Maksimal {PENDING_EVENTS_MAX} acara menunggu tinjauan")
+    eid = _insert_event(conn, body.model_dump(), user, "in_review")
+    return event_out(_get_event(conn, eid), owner_view=True)
+
+
+@router.get("/events/mine", tags=["listing acara"])
+def my_events(user=Depends(current_user), conn=Depends(get_db)):
+    rows = conn.execute("SELECT * FROM cultural_events WHERE created_by=? ORDER BY updated_at DESC",
+                        (user["id"],)).fetchall()
+    return {"items": [event_out(r, owner_view=True) for r in rows]}
+
+
+@router.get("/event-queue", tags=["listing acara"])
+def event_queue(curator=Depends(require_curator), conn=Depends(get_db)):
+    rows = conn.execute("SELECT * FROM cultural_events WHERE status='in_review' ORDER BY updated_at").fetchall()
+    return {"items": [event_out(r, owner_view=True) for r in rows]}
+
+
+@router.post("/event-queue/{event_id}/decision", tags=["listing acara"])
+def decide_event(event_id: str, body: EventDecisionIn, curator=Depends(require_curator), conn=Depends(get_db)):
+    row = _get_event(conn, event_id)
+    if row["status"] != "in_review":
+        raise HTTPException(409, "Acara tidak sedang menunggu tinjauan")
+    if row["created_by"] == curator["id"]:
+        raise HTTPException(403, "Kurator tidak bisa meninjau acara yang ia ajukan sendiri")
+    reason = (body.reason or "").strip() or None
+    if body.decision == "rejected" and not reason:
+        raise HTTPException(422, "Alasan wajib diisi saat menolak")
+    attendance = row["expected_attendance"] if body.expected_attendance is None else body.expected_attendance
+    conn.execute("UPDATE cultural_events SET status=?, review_note=?, expected_attendance=?, updated_at=? WHERE id=?",
+                 (body.decision, reason, attendance, now_iso(), event_id))
+    row = _get_event(conn, event_id)
+    if body.decision == "published":
+        _emit_scheduled(conn, row)
+    return event_out(row, owner_view=True)
+
+
+@router.post("/events/{event_id}/feature", tags=["listing acara"])
+def feature_event(event_id: str, body: FeatureIn, curator=Depends(require_curator), conn=Depends(get_db)):
+    """Jadikan Sorotan setelah pembayaran diterima (MVP: transfer manual, dicek kurator)."""
+    row = _get_event(conn, event_id)
+    if row["status"] != "published":
+        raise HTTPException(409, "Hanya acara yang sudah terbit yang bisa dijadikan Sorotan")
+    if not is_featured(row["featured_until"]):
+        region = conn.execute("SELECT cultural_region_id FROM region_codes WHERE code=?",
+                              (row["region_code"],)).fetchone()[0]
+        active = conn.execute(
+            "SELECT e.featured_until FROM cultural_events e JOIN region_codes rc ON rc.code=e.region_code "
+            "WHERE rc.cultural_region_id=? AND e.status='published' AND e.featured_until IS NOT NULL",
+            (region,)).fetchall()
+        if sum(is_featured(a[0]) for a in active) >= FEATURE_MAX_PER_REGION:
+            raise HTTPException(409, f"Slot Sorotan wilayah ini penuh (maks. {FEATURE_MAX_PER_REGION})")
+    until = feature_until(row["featured_until"], body.weeks)
+    conn.execute("UPDATE cultural_events SET featured_until=?, updated_at=? WHERE id=?", (until, now_iso(), event_id))
+    return event_out(_get_event(conn, event_id), owner_view=True)
+
+
+@router.get("/events/{event_id}")
+def get_event(event_id: str, conn=Depends(get_db), user=Depends(optional_user)):
+    row = _get_event(conn, event_id)
+    is_owner = user is not None and (user["id"] == row["created_by"] or user["role"] == "curator")
+    if row["status"] != "published" and not is_owner:
+        raise HTTPException(404, "Acara tidak ditemukan")
+    return event_out(row, owner_view=is_owner)
+
+
+@router.post("/events", status_code=201)
+def create_event(body: EventIn, curator=Depends(require_curator), conn=Depends(get_db)):
+    eid = _insert_event(conn, body.model_dump(), curator, "published")
+    row = _get_event(conn, eid)
+    _emit_scheduled(conn, row)
+    return event_out(row)
 
 
 @router.patch("/events/{event_id}")
 def update_event(event_id: str, body: EventPatch, curator=Depends(require_curator), conn=Depends(get_db)):
-    row = conn.execute("SELECT * FROM cultural_events WHERE id=?", (event_id,)).fetchone()
-    if not row:
-        raise HTTPException(404, "Acara tidak ditemukan")
+    row = _get_event(conn, event_id)
     changes = body.model_dump(exclude_unset=True)
     _check_event(conn, {**dict(row), **changes})
     changes["updated_at"] = now_iso()
     conn.execute(f"UPDATE cultural_events SET {', '.join(f'{k}=?' for k in changes)} WHERE id=?",
                  (*changes.values(), event_id))
-    emit(conn, "EventScheduled", {"event_id": event_id, "updated": True})
-    return event_out(conn.execute("SELECT * FROM cultural_events WHERE id=?", (event_id,)).fetchone())
+    if row["status"] == "published":  # acara yang belum disetujui jangan muncul di feed mitra
+        emit(conn, "EventScheduled", {"event_id": event_id, "updated": True})
+    return event_out(_get_event(conn, event_id), owner_view=True)
 
 
 @router.delete("/events/{event_id}", status_code=204)

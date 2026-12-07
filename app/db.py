@@ -109,9 +109,32 @@ def get_db():
         yield conn
 
 
+# Kolom yang ditambahkan setelah rilis awal. CREATE TABLE IF NOT EXISTS tidak menambah kolom ke tabel
+# yang sudah ada, jadi database lama di STB dimigrasi di sini (idempoten).
+MIGRATIONS = {
+    "cultural_events": [
+        # Acara dari pengguna masuk in_review dulu; acara lama dan buatan kurator langsung published.
+        ("status", "TEXT NOT NULL DEFAULT 'published'"),
+        ("review_note", "TEXT"),
+        # Sorotan (listing berbayar): aktif selama featured_until >= hari ini.
+        ("featured_until", "TEXT"),
+    ],
+}
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    for table, cols in MIGRATIONS.items():
+        have = {r[1] for r in conn.execute(f"PRAGMA table_info({table})")}
+        for name, ddl in cols:
+            if name not in have:
+                conn.execute(f"ALTER TABLE {table} ADD COLUMN {name} {ddl}")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_event_status ON cultural_events(status)")
+
+
 def init_db() -> None:
     with tx() as conn:
         conn.executescript(SCHEMA)
+        migrate(conn)
 
 
 def emit(conn: sqlite3.Connection, type_: str, payload: dict) -> None:

@@ -132,6 +132,21 @@ def validate_point(lat, lon, required: bool = False) -> None:
 
 
 # ---------- Kalender ----------
+PENDING_EVENTS_MAX = 5        # acara in_review per pengguna, mencegah antrean kurator dibanjiri
+FEATURE_MAX_PER_REGION = 3    # Sorotan aktif per wilayah budaya, supaya kalender tidak penuh iklan
+
+
+def is_featured(featured_until: str | None, today: date | None = None) -> bool:
+    return bool(featured_until) and date.fromisoformat(featured_until) >= (today or date.today())
+
+
+def feature_until(current: str | None, weeks: int, today: date | None = None) -> str:
+    """Sorotan dibeli per minggu. Bila masih aktif, perpanjang dari akhir periode yang berjalan."""
+    today = today or date.today()
+    base = date.fromisoformat(current) + timedelta(days=1) if is_featured(current, today) else today
+    return (base + timedelta(days=7 * weeks - 1)).isoformat()
+
+
 def _shift_year(d: date, year: int) -> date:
     try:
         return d.replace(year=year)

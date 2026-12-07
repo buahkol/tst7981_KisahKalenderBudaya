@@ -1449,6 +1449,296 @@
                 }
             }
         },
+        "/api/events/submit": {
+            "post": {
+                "tags": [
+                    "kalender & wilayah",
+                    "listing acara"
+                ],
+                "summary": "Submit Event",
+                "description": "Pengguna mana pun bisa mengajukan acara; acara baru tampil setelah disetujui kurator.",
+                "operationId": "submit_event_api_events_submit_post",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventIn"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/events/mine": {
+            "get": {
+                "tags": [
+                    "kalender & wilayah",
+                    "listing acara"
+                ],
+                "summary": "My Events",
+                "operationId": "my_events_api_events_mine_get",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/event-queue": {
+            "get": {
+                "tags": [
+                    "kalender & wilayah",
+                    "listing acara"
+                ],
+                "summary": "Event Queue",
+                "operationId": "event_queue_api_event_queue_get",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/event-queue/{event_id}/decision": {
+            "post": {
+                "tags": [
+                    "kalender & wilayah",
+                    "listing acara"
+                ],
+                "summary": "Decide Event",
+                "operationId": "decide_event_api_event_queue__event_id__decision_post",
+                "parameters": [
+                    {
+                        "name": "event_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Event Id"
+                        }
+                    },
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/EventDecisionIn"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/events/{event_id}/feature": {
+            "post": {
+                "tags": [
+                    "kalender & wilayah",
+                    "listing acara"
+                ],
+                "summary": "Feature Event",
+                "description": "Jadikan Sorotan setelah pembayaran diterima (MVP: transfer manual, dicek kurator).",
+                "operationId": "feature_event_api_events__event_id__feature_post",
+                "parameters": [
+                    {
+                        "name": "event_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Event Id"
+                        }
+                    },
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/FeatureIn"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/events/{event_id}": {
             "get": {
                 "tags": [
@@ -1464,6 +1754,22 @@
                         "schema": {
                             "type": "string",
                             "title": "Event Id"
+                        }
+                    },
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
                         }
                     }
                 ],
@@ -1825,6 +2131,47 @@
                 ],
                 "title": "DuplicateResolution"
             },
+            "EventDecisionIn": {
+                "properties": {
+                    "decision": {
+                        "type": "string",
+                        "enum": [
+                            "published",
+                            "rejected"
+                        ],
+                        "title": "Decision"
+                    },
+                    "reason": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 1000
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Reason"
+                    },
+                    "expected_attendance": {
+                        "anyOf": [
+                            {
+                                "type": "integer",
+                                "minimum": 0.0
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Expected Attendance"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "decision"
+                ],
+                "title": "EventDecisionIn"
+            },
             "EventIn": {
                 "properties": {
                     "region_code": {
@@ -2065,6 +2412,19 @@
                 },
                 "type": "object",
                 "title": "EventPatch"
+            },
+            "FeatureIn": {
+                "properties": {
+                    "weeks": {
+                        "type": "integer",
+                        "maximum": 12.0,
+                        "minimum": 1.0,
+                        "title": "Weeks",
+                        "default": 1
+                    }
+                },
+                "type": "object",
+                "title": "FeatureIn"
             },
             "HTTPValidationError": {
                 "properties": {

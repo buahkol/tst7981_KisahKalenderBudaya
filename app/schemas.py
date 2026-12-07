@@ -4,6 +4,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from .domain import is_featured
+
 StoryType = Literal["legenda", "sejarah", "tradisi", "kuliner"]
 
 
@@ -91,6 +93,17 @@ class EventPatch(BaseModel):
     source_url: str | None = None
 
 
+class EventDecisionIn(BaseModel):
+    decision: Literal["published", "rejected"]
+    reason: str | None = Field(None, max_length=1000)
+    # Kurator menetapkan angka pengunjung (dipakai SIGAP); kosong = pakai angka dari pengaju.
+    expected_attendance: int | None = Field(None, ge=0)
+
+
+class FeatureIn(BaseModel):
+    weeks: int = Field(1, ge=1, le=12)
+
+
 def _loc(r):
     return {"lat": r["lat"], "lon": r["lon"]} if r["lat"] is not None else None
 
@@ -122,14 +135,17 @@ def story_out(r, full: bool = True) -> dict:
     return d
 
 
-def event_out(r, occ=None) -> dict:
+def event_out(r, occ=None, owner_view: bool = False) -> dict:
     d = {
         "id": r["id"], "region_code": r["region_code"], "name": r["name"],
         "description": r["description"], "start_date": r["start_date"], "end_date": r["end_date"],
         "location": {"lat": r["lat"], "lon": r["lon"]}, "location_text": r["location_text"],
         "setting": r["setting"], "expected_attendance": r["expected_attendance"],
         "recurrence": r["recurrence"], "source_url": r["source_url"], "updated_at": r["updated_at"],
+        "featured": is_featured(r["featured_until"]),
     }
+    if owner_view:
+        d.update(status=r["status"], review_note=r["review_note"], featured_until=r["featured_until"])
     if occ:
         s, e, confirmed = occ
         d.update(start_date=s.isoformat(), end_date=e.isoformat(), date_confirmed=confirmed)

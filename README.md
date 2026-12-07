@@ -101,12 +101,17 @@ docker-compose.yml
 | Kontributor | `POST /api/submissions?submit=true`, `PATCH /api/submissions/{id}`, `POST /api/submissions/{id}/submit` | JWT |
 | Kurator | `GET /api/review-queue`, `POST /api/review-queue/{id}/decision`, `POST /api/review-queue/{id}/ai-retry` | JWT kurator |
 | Kurator | `POST/PATCH/DELETE /api/events` | JWT kurator |
+| Penyelenggara | `POST /api/events/submit`, `GET /api/events/mine` | JWT |
+| Kurator | `GET /api/event-queue`, `POST /api/event-queue/{id}/decision`, `POST /api/events/{id}/feature` | JWT kurator |
 | Semua | `GET /api/regions`, `GET /api/regions/codes?q=`, `GET /api/feed?since=` | publik |
 
 Aturan domain yang ditegakkan: isi 150–3.000 karakter, minimal satu sumber atau `oral_knowledge=true`, batas 5 kiriman per 24 jam,
 kontributor tidak bisa menerbitkan kirimannya sendiri, alasan wajib saat tolak atau minta revisi, kandidat duplikat wajib diputuskan
 (`duplicate_resolution.kind` = `distinct`, `linked`, atau `duplicate`), skor populer = dibaca 7 hari + 3 × disimpan,
 label warga lokal jika wilayah budaya kisah sama dengan wilayah budaya asal kontributor.
+Acara yang diajukan pengguna masuk `in_review` dan baru tampil setelah disetujui kurator (kurator boleh
+mengoreksi `expected_attendance`). Sorotan (listing berbayar, transfer manual) maksimal 3 per wilayah budaya dan
+hanya menambah `featured: true`, tanpa mengubah urutan `/api/events`.
 Acara `annual` diproyeksikan ke tahun yang diminta dengan `date_confirmed: false` sampai kurator memperbarui tanggalnya.
 
 ## Jalankan di laptop (development)

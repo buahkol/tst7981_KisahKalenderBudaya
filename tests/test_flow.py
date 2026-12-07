@@ -158,3 +158,87 @@ def test_authenticated_requests_survive_thread_switches(client, tokens):
     with ThreadPoolExecutor(8) as ex:
         codes = list(ex.map(lambda p: client.get(p, headers=h).status_code, paths))
     assert codes == [200] * len(paths)
+
+
+def _ev(name, region_code="32.17.01", **kw):
+    return {"region_code": region_code, "name": name, "start_date": "2026-12-20", "end_date": "2026-12-20",
+            "lat": -6.81, "lon": 107.61, "location_text": "Lembang", "setting": "outdoor",
+            "expected_attendance": 50000, **kw}
+
+
+def test_event_listing_by_user(client, tokens):
+    u, c = auth(tokens["contrib"]), auth(tokens["curator"])
+    r = client.post("/api/events/submit", headers=u, json=_ev("Gelar Seni Lembang"))
+    assert r.status_code == 201, r.text
+    ev = r.json()
+    assert ev["status"] == "in_review" and ev["featured"] is False
+
+    # belum disetujui: tidak tampil di kalender, detail, maupun feed mitra
+    win = "from=2026-12-01&to=2026-12-31"
+    assert all(i["id"] != ev["id"] for i in client.get(f"/api/events?{win}").json()["items"])
+    assert client.get(f"/api/events/{ev['id']}").status_code == 404
+    assert client.get(f"/api/events/{ev['id']}", headers=u).json()["status"] == "in_review"
+    feed = client.get("/api/feed?limit=200").json()["items"]
+    assert all(i["payload"].get("event_id") != ev["id"] for i in feed)
+
+    # hanya kurator yang memutuskan; alasan wajib saat menolak
+    assert client.get("/api/event-queue", headers=u).status_code == 403
+    assert any(i["id"] == ev["id"] for i in client.get("/api/event-queue", headers=c).json()["items"])
+    dec = f"/api/event-queue/{ev['id']}/decision"
+    assert client.post(dec, headers=c, json={"decision": "rejected"}).status_code == 422
+
+    # kurator menetapkan angka pengunjung yang dipakai SIGAP
+    r = client.post(dec, headers=c, json={"decision": "published", "expected_attendance": 2000})
+    assert r.status_code == 200 and r.json()["expected_attendance"] == 2000
+    assert client.post(dec, headers=c, json={"decision": "published"}).status_code == 409
+    items = client.get(f"/api/events?{win}").json()["items"]
+    assert any(i["id"] == ev["id"] and i["featured"] is False for i in items)
+    feed = client.get("/api/feed?limit=200").json()["items"]
+    assert any(i["payload"].get("event_id") == ev["id"] for i in feed)
+
+    mine = client.get("/api/events/mine", headers=u).json()["items"]
+    assert mine[0]["id"] == ev["id"] and mine[0]["status"] == "published"
+
+
+def test_event_rejected_and_pending_limit(client):
+    r = client.post("/api/auth/register", json={"email": "eo@test.id", "password": "eo-rahasia1",
+                                                 "display_name": "EO Uji"})
+    u = auth(r.json()["access_token"])
+    cur = auth(client.post("/api/auth/login", json={"email": "kurator@test.id",
+                                                    "password": "kurator-rahasia"}).json()["access_token"])
+    ids = [client.post("/api/events/submit", headers=u, json=_ev(f"Acara {i}")).json()["id"] for i in range(5)]
+    assert client.post("/api/events/submit", headers=u, json=_ev("Acara 6")).status_code == 429
+    r = client.post(f"/api/event-queue/{ids[0]}/decision", headers=cur,
+                    json={"decision": "rejected", "reason": "Tanggal acara tidak bisa dipastikan"})
+    assert r.json()["status"] == "rejected" and r.json()["review_note"].startswith("Tanggal")
+    assert client.post("/api/events/submit", headers=u, json=_ev("Acara 6")).status_code == 201
+    # bersihkan antrean supaya tes lain tidak terpengaruh
+    for i in ids[1:]:
+        client.post(f"/api/event-queue/{i}/decision", headers=cur, json={"decision": "rejected", "reason": "uji"})
+
+
+def test_featured_slots(client, tokens):
+    from datetime import date, timedelta
+    c = auth(tokens["curator"])
+    # Kecamatan 32.73.01 (Sukasari) ada di wilayah budaya Bandung Kota
+    ids = [client.post("/api/events", headers=c, json=_ev(f"Sorotan {i}", "32.73.01")).json()["id"] for i in range(4)]
+
+    pending = client.post("/api/events/submit", headers=auth(tokens["contrib"]), json=_ev("Belum Terbit")).json()
+    assert client.post(f"/api/events/{pending['id']}/feature", headers=c, json={"weeks": 1}).status_code == 409
+    assert client.post(f"/api/events/{ids[0]}/feature", headers=auth(tokens["contrib"]),
+                       json={"weeks": 1}).status_code == 403
+
+    r = client.post(f"/api/events/{ids[0]}/feature", headers=c, json={"weeks": 1})
+    assert r.status_code == 200
+    first_until = date.fromisoformat(r.json()["featured_until"])
+    assert r.json()["featured"] is True and first_until == date.today() + timedelta(days=6)
+    for i in ids[1:3]:
+        assert client.post(f"/api/events/{i}/feature", headers=c, json={"weeks": 1}).status_code == 200
+    # slot ke-4 di wilayah yang sama ditolak, tapi memperpanjang Sorotan yang aktif tetap boleh
+    assert client.post(f"/api/events/{ids[3]}/feature", headers=c, json={"weeks": 1}).status_code == 409
+    r = client.post(f"/api/events/{ids[0]}/feature", headers=c, json={"weeks": 2})
+    assert date.fromisoformat(r.json()["featured_until"]) == first_until + timedelta(days=14)
+
+    items = client.get("/api/events?from=2026-12-01&to=2026-12-31&region_code=32.73.01").json()["items"]
+    assert sum(i["featured"] for i in items) == 3
+    assert [i["start_date"] for i in items] == sorted(i["start_date"] for i in items)  # urutan API tetap netral
