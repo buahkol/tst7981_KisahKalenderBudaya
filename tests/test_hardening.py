@@ -232,3 +232,30 @@ def test_organizer_edits_own_event_and_it_goes_back_to_review(client, tok):
     r = client.patch(f"/api/events/{ev2}", headers=tok["u"], json={"name": "Acara Diperbaiki"})
     assert r.json()["status"] == "in_review"
     client.post(f"/api/event-queue/{ev2}/decision", headers=tok["c"], json={"decision": "rejected", "reason": "x"})
+
+
+def test_deleted_seed_not_reloaded_on_restart(client, tok):
+    from app.seed import load_seed
+    h = client.get("/health").json()
+    assert client.post("/api/stories/sty_wf3c84d0d/takedown", headers=tok["c"], json={"reason": "uji"}).status_code == 200
+    assert client.delete("/api/events/evt_demo01", headers=tok["c"]).status_code == 204
+    load_seed()  # sama dengan restart
+    assert client.get("/api/stories/sty_wf3c84d0d").status_code == 404
+    assert client.get("/api/events/evt_demo01").status_code == 404
+    h2 = client.get("/health").json()
+    assert (h2["stories"], h2["events"]) == (h["stories"] - 1, h["events"] - 1)
+
+
+def test_legacy_db_backfill_keeps_old_deletions_and_adds_new_seeds(client):
+    """Database lama (sebelum seed_applied): sty_seed*/evt_seed* yang sudah dihapus tetap hilang,
+    seed baru tetap masuk."""
+    from app.seed import load_seed
+    with tx() as conn:
+        conn.execute("DELETE FROM seed_applied")
+        conn.execute("DELETE FROM stories_fts WHERE story_id='sty_seed02'")
+        conn.execute("DELETE FROM stories WHERE id='sty_seed02'")
+        conn.execute("DELETE FROM cultural_events WHERE id IN ('evt_seed02','evt_demo02')")
+    load_seed()
+    assert client.get("/api/stories/sty_seed02").status_code == 404
+    assert client.get("/api/events/evt_seed02").status_code == 404
+    assert client.get("/api/events/evt_demo02").status_code == 200  # seed baru: dimuat

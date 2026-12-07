@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 from .config import settings
 
 SCHEMA = """
+-- Id seed (kisah/acara) yang pernah dimuat. Seed yang dihapus kurator tidak dimuat ulang saat restart.
+CREATE TABLE IF NOT EXISTS seed_applied (id TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS cultural_regions (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT, summary TEXT
 );
