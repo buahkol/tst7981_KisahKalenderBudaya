@@ -107,7 +107,7 @@ Common codes: `400` bad request, `401` missing/invalid token, `403` not owner / 
 | 25 | POST | `/api/review-queue/{sid}/ai-retry` | curator | re-run AI assist |
 | 26 | POST | `/api/review-queue/{sid}/decision` | curator | publish / reject / request revision |
 | 27 | POST | `/api/events` | curator | create event |
-| 28 | PATCH | `/api/events/{event_id}` | curator | update event |
+| 28 | PATCH | `/api/events/{event_id}` | curator / organizer (own) | update event (organizer edits go back to review) |
 | 29 | DELETE | `/api/events/{event_id}` | curator | delete event |
 | 30 | POST | `/api/events/submit` | user | propose an event (enters `in_review`) |
 | 31 | GET | `/api/events/mine` | user | own proposed events with status |
@@ -356,8 +356,10 @@ for ASCII) and returns the flat dictionary with `cultural_region_id`.
 | `since` | int | 0 | last seen `seq`; return events with `seq > since` |
 | `limit` | int 1–200 | 50 | batch size |
 
-Only `StoryPublished`, `StoryUnpublished` and `EventScheduled` are exposed (other internal events are
-filtered out). On `StoryUnpublished` (payload `{story_id, region_code}`), drop the story from any cache.
+Only `StoryPublished`, `StoryUnpublished`, `EventScheduled` and `EventUnpublished` are exposed (other
+internal events are filtered out). On `StoryUnpublished` (payload `{story_id, region_code}`) or
+`EventUnpublished` (payload `{event_id, region_code, reason}`), drop the item from any cache; an event
+that is approved again arrives as a new `EventScheduled`.
 
 ```json
 {
@@ -458,7 +460,11 @@ Other endpoints:
   - publishing creates the story, indexes it for FTS, bumps the author's `published_count`,
     and emits `StoryPublished`
 
-- Event CRUD (`POST/PATCH/DELETE /api/events`) is curator-only; `DELETE` returns `204` (`404` if unknown).
+- Event create/delete (`POST/DELETE /api/events`) is curator-only; `DELETE` returns `204` (`404` if unknown).
+- `PATCH /api/events/{id}`: curators may edit any event and its status is kept. The organizer who
+  proposed it may edit their own event; if it was `published` or `rejected` it goes back to
+  `in_review` (hidden from the calendar, counts toward the 5 pending limit) and a published one emits
+  `EventUnpublished`. Others get `403` (published) or `404` (not published).
 - Event validation: `source_url` must be `http(s)://`; years 2000–2100; duration at most 90 days.
   In `PATCH`, sending `null` for a required field returns `422` (only `description`/`source_url`
   can be cleared).

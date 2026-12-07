@@ -202,7 +202,8 @@ def event_out(r, occ=None, owner_view: bool = False) -> dict:
         "featured": is_featured(r["featured_until"]),
     }
     if owner_view:
-        d.update(status=r["status"], review_note=r["review_note"], featured_until=r["featured_until"])
+        d.update(status=r["status"], review_note=r["review_note"], featured_until=r["featured_until"],
+                 created_by=r["created_by"])
     if occ:
         s, e, confirmed = occ
         d.update(start_date=s.isoformat(), end_date=e.isoformat(), date_confirmed=confirmed)

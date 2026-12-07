@@ -1867,6 +1867,7 @@
                     "kalender & wilayah"
                 ],
                 "summary": "Update Event",
+                "description": "Kurator boleh mengubah acara mana pun; statusnya tetap.\nPenyelenggara boleh mengubah acara yang ia ajukan sendiri. Kalau acara itu sudah terbit atau\nditolak, perubahan membuatnya kembali in_review: hilang dari Kalender sampai kurator menyetujui lagi.",
                 "operationId": "update_event_api_events__event_id__patch",
                 "parameters": [
                     {

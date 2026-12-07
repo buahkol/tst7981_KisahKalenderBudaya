@@ -108,14 +108,19 @@ def _emit_scheduled(conn, row) -> None:
                                   "start_date": row["start_date"]})
 
 
+def _check_pending_limit(conn, user_id: str, exclude_id: str | None = None) -> None:
+    pending = conn.execute(
+        "SELECT COUNT(*) FROM cultural_events WHERE created_by=? AND status='in_review' AND id IS NOT ?",
+        (user_id, exclude_id)).fetchone()[0]
+    if pending >= PENDING_EVENTS_MAX:
+        raise HTTPException(429, f"Maksimal {PENDING_EVENTS_MAX} acara menunggu tinjauan")
+
+
 # ---------- Pengajuan acara oleh pengguna (penyelenggara) ----------
 @router.post("/events/submit", status_code=201, tags=["listing acara"])
 def submit_event(body: EventIn, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     """Pengguna mana pun bisa mengajukan acara; acara baru tampil setelah disetujui kurator."""
-    pending = conn.execute("SELECT COUNT(*) FROM cultural_events WHERE created_by=? AND status='in_review'",
-                           (user["id"],)).fetchone()[0]
-    if pending >= PENDING_EVENTS_MAX:
-        raise HTTPException(429, f"Maksimal {PENDING_EVENTS_MAX} acara menunggu tinjauan")
+    _check_pending_limit(conn, user["id"])
     eid = _insert_event(conn, body.model_dump(), user, "in_review")
     return event_out(_get_event(conn, eid), owner_view=True)
 
@@ -190,15 +195,34 @@ def create_event(body: EventIn, curator=Depends(require_curator), conn=Depends(g
 
 
 @router.patch("/events/{event_id}")
-def update_event(event_id: str, body: EventPatch, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
+def update_event(event_id: str, body: EventPatch, user=Depends(current_user), conn=Depends(get_db, scope="function")):
+    """Kurator boleh mengubah acara mana pun; statusnya tetap.
+    Penyelenggara boleh mengubah acara yang ia ajukan sendiri. Kalau acara itu sudah terbit atau
+    ditolak, perubahan membuatnya kembali in_review: hilang dari Kalender sampai kurator menyetujui lagi."""
     row = _get_event(conn, event_id)
+    is_curator = user["role"] == "curator"
+    if not is_curator and row["created_by"] != user["id"]:
+        # 404, bukan 403: acara orang lain yang belum terbit tidak boleh ketahuan ada
+        if row["status"] != "published":
+            raise HTTPException(404, "Acara tidak ditemukan")
+        raise HTTPException(403, "Hanya penyelenggara acara ini atau kurator yang boleh mengubahnya")
     changes = body.model_dump(exclude_unset=True)
     _check_event(conn, {**dict(row), **changes})
+    if not changes:
+        return event_out(row, owner_view=True)
+    needs_review = not is_curator and row["status"] != "in_review"
+    if needs_review:
+        _check_pending_limit(conn, user["id"], exclude_id=event_id)
+        changes.update(status="in_review", review_note=None)
     changes["updated_at"] = now_iso()
     conn.execute(f"UPDATE cultural_events SET {', '.join(f'{k}=?' for k in changes)} WHERE id=?",
                  (*changes.values(), event_id))
     if row["status"] == "published":  # acara yang belum disetujui jangan muncul di feed mitra
-        emit(conn, "EventScheduled", {"event_id": event_id, "updated": True})
+        if needs_review:  # mitra perlu tahu acara ini ditarik sampai disetujui lagi
+            emit(conn, "EventUnpublished", {"event_id": event_id, "region_code": row["region_code"],
+                                            "reason": "changed_by_organizer"})
+        else:
+            emit(conn, "EventScheduled", {"event_id": event_id, "updated": True})
     return event_out(_get_event(conn, event_id), owner_view=True)
 
 
@@ -233,7 +257,7 @@ def region_codes(q: str | None = None, conn=Depends(get_db, scope="function")):
 def feed(since: int = 0, limit: int = Query(50, ge=1, le=200), conn=Depends(get_db, scope="function")):
     """Domain event (opsional): StoryPublished, EventScheduled, dll. Ambil berkala dengan ?since=<seq>."""
     rows = conn.execute(
-        "SELECT * FROM domain_events WHERE seq>? AND type IN ('StoryPublished','StoryUnpublished','EventScheduled') "
+        "SELECT * FROM domain_events WHERE seq>? AND type IN ('StoryPublished','StoryUnpublished','EventScheduled','EventUnpublished') "
         "ORDER BY seq LIMIT ?", (since, limit)
     ).fetchall()
     return {"items": [{"seq": r["seq"], "type": r["type"], "payload": json.loads(r["payload"]),
