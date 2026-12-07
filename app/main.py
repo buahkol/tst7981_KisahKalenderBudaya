@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from . import ai
 from .auth import hash_password, new_id
-from .config import settings
+from .config import check_settings, settings
 from .db import init_db, now_iso, tx
 from .domain import recompute_popularity
 from .routers import account, archive, calendar, curation
@@ -43,15 +43,30 @@ async def popularity_loop() -> None:
         await asyncio.sleep(3600)
 
 
+async def resume_ai_jobs() -> None:
+    """BackgroundTasks hanya hidup di memori: kiriman yang sedang/menunggu diproses AI saat server
+    restart akan macet di queued/running. Jalankan ulang satu per satu setelah start."""
+    with tx() as conn:
+        ids = [r[0] for r in conn.execute(
+            "SELECT id FROM story_submissions WHERE status='in_review' AND ai_status IN ('queued','running') "
+            "ORDER BY submitted_at").fetchall()]
+    if ids:
+        log.info("Melanjutkan %d tugas AI yang terputus", len(ids))
+    for sid in ids:
+        await ai.run_assist(sid)
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    check_settings(settings)
     init_db()
     if settings.seed_on_start:
         load_seed()
     bootstrap_curator()
-    task = asyncio.create_task(popularity_loop())
+    tasks = [asyncio.create_task(popularity_loop()), asyncio.create_task(resume_ai_jobs())]
     yield
-    task.cancel()
+    for t in tasks:
+        t.cancel()
 
 
 app = FastAPI(
@@ -74,5 +89,8 @@ def health():
     return {
         "status": "ok", "service": "kisah-kalender-budaya", "stories": n_story, "events": n_event,
         "ai": {"local_configured": bool(settings.llm_base_url),
-               "deepseek_configured": bool(settings.deepseek_api_key), "last": ai.last_engine_status},
+               "deepseek_configured": bool(settings.deepseek_api_key),
+               # Pesan error mentah tidak ditampilkan: isinya bisa memuat URL/IP Tailscale laptop AI
+               "last": {"engine": ai.last_engine_status["engine"], "at": ai.last_engine_status["at"],
+                        "ok": ai.last_engine_status["error"] is None}},
     }

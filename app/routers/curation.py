@@ -41,7 +41,7 @@ def _submit(conn, sub: dict, user: dict, bg: BackgroundTasks) -> None:
 # ---------- Kontribusi ----------
 @router.post("/submissions", status_code=201)
 def create_submission(body: SubmissionIn, bg: BackgroundTasks, submit: bool = False,
-                      user=Depends(current_user), conn=Depends(get_db)):
+                      user=Depends(current_user), conn=Depends(get_db, scope="function")):
     """Buat kiriman berstatus draft. Pakai ?submit=true untuk langsung mengirim ke kurasi."""
     _region_exists(conn, body.region_code)
     validate_point(body.lat, body.lon)
@@ -58,7 +58,7 @@ def create_submission(body: SubmissionIn, bg: BackgroundTasks, submit: bool = Fa
 
 
 @router.get("/submissions")
-def my_submissions(status: str | None = None, user=Depends(current_user), conn=Depends(get_db)):
+def my_submissions(status: str | None = None, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     q, args = "SELECT * FROM story_submissions WHERE author_id=?", [user["id"]]
     if status:
         q += " AND status=?"
@@ -68,7 +68,7 @@ def my_submissions(status: str | None = None, user=Depends(current_user), conn=D
 
 
 @router.get("/submissions/{sid}")
-def get_submission(sid: str, user=Depends(current_user), conn=Depends(get_db)):
+def get_submission(sid: str, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     sub = _get_sub(conn, sid)
     if sub["author_id"] != user["id"] and user["role"] != "curator":
         raise HTTPException(404, "Kiriman tidak ditemukan")
@@ -76,7 +76,7 @@ def get_submission(sid: str, user=Depends(current_user), conn=Depends(get_db)):
 
 
 @router.patch("/submissions/{sid}")
-def edit_submission(sid: str, body: SubmissionPatch, user=Depends(current_user), conn=Depends(get_db)):
+def edit_submission(sid: str, body: SubmissionPatch, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     """Ubah kiriman draft atau needs_revision. Kiriman needs_revision kembali menjadi draft."""
     sub = _get_sub(conn, sid)
     if sub["author_id"] != user["id"]:
@@ -99,7 +99,7 @@ def edit_submission(sid: str, body: SubmissionPatch, user=Depends(current_user),
 
 
 @router.post("/submissions/{sid}/submit")
-def submit_submission(sid: str, bg: BackgroundTasks, user=Depends(current_user), conn=Depends(get_db)):
+def submit_submission(sid: str, bg: BackgroundTasks, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     sub = _get_sub(conn, sid)
     if sub["author_id"] != user["id"]:
         raise HTTPException(403, "Hanya penulis yang boleh mengirim")
@@ -110,7 +110,7 @@ def submit_submission(sid: str, bg: BackgroundTasks, user=Depends(current_user),
 
 
 @router.delete("/submissions/{sid}", status_code=204)
-def delete_draft(sid: str, user=Depends(current_user), conn=Depends(get_db)):
+def delete_draft(sid: str, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     sub = _get_sub(conn, sid)
     if sub["author_id"] != user["id"] or sub["status"] != "draft":
         raise HTTPException(409, "Hanya draft milik sendiri yang bisa dihapus")
@@ -119,7 +119,7 @@ def delete_draft(sid: str, user=Depends(current_user), conn=Depends(get_db)):
 
 # ---------- Kurasi ----------
 @router.get("/review-queue", tags=["kurasi"])
-def review_queue(curator=Depends(require_curator), conn=Depends(get_db)):
+def review_queue(curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     rows = conn.execute(
         "SELECT s.*, u.display_name AS author_name FROM story_submissions s JOIN users u ON u.id=s.author_id "
         "WHERE s.status='in_review' ORDER BY s.submitted_at"
@@ -128,7 +128,7 @@ def review_queue(curator=Depends(require_curator), conn=Depends(get_db)):
 
 
 @router.post("/review-queue/{sid}/ai-retry", tags=["kurasi"])
-def ai_retry(sid: str, bg: BackgroundTasks, curator=Depends(require_curator), conn=Depends(get_db)):
+def ai_retry(sid: str, bg: BackgroundTasks, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     sub = _get_sub(conn, sid)
     if sub["status"] != "in_review":
         raise HTTPException(409, "Hanya kiriman in_review")
@@ -139,13 +139,18 @@ def ai_retry(sid: str, bg: BackgroundTasks, curator=Depends(require_curator), co
 
 
 @router.post("/review-queue/{sid}/decision", tags=["kurasi"])
-def decide(sid: str, body: DecisionIn, curator=Depends(require_curator), conn=Depends(get_db)):
+def decide(sid: str, body: DecisionIn, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     sub = _get_sub(conn, sid)
     res = body.duplicate_resolution.model_dump() if body.duplicate_resolution else None
     decision = body.decision
     if res and res["kind"] == "duplicate":
         decision = "rejected"  # kiriman duplikat tidak diterbitkan
     curation_check(sub, curator, decision, res)
+    if decision == "published" and res and res["kind"] == "linked":
+        if not res.get("story_id") or not conn.execute(
+            "SELECT 1 FROM stories WHERE id=?", (res["story_id"],)
+        ).fetchone():
+            raise HTTPException(422, "duplicate_resolution.story_id wajib berisi id kisah terbit yang ditautkan")
     if decision in {"rejected", "needs_revision"} and not body.reason.strip():
         raise HTTPException(422, "Alasan wajib diisi untuk tolak atau minta revisi")
 

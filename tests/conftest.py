@@ -3,6 +3,7 @@ import os
 import tempfile
 
 os.environ["DB_PATH"] = os.path.join(tempfile.mkdtemp(), "test.db")
+os.environ["JWT_SECRET"] = "uji-" + "0123456789abcdef" * 3
 os.environ["BOOTSTRAP_CURATOR_EMAIL"] = "kurator@test.id"
 os.environ["BOOTSTRAP_CURATOR_PASSWORD"] = "kurator-rahasia"
 os.environ["LLM_BASE_URL"] = ""

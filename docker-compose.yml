@@ -12,6 +12,7 @@ services:
     cpus: 1.0
     expose:
       - "8000"
+    networks: [kkb]
     logging: &logs
       driver: json-file
       options: { max-size: "5m", max-file: "2" }
@@ -27,6 +28,7 @@ services:
     mem_limit: 64m
     cpus: 0.5
     logging: *logs
+    networks: [kkb]
 
   cloudflared:
     image: cloudflare/cloudflared:latest
@@ -39,6 +41,16 @@ services:
     cpus: 0.25
     logging: *logs
     profiles: ["tunnel"]   # aktifkan dengan: docker compose --profile tunnel up -d
+    networks:
+      kkb:
+        ipv4_address: 172.28.0.10   # harus sama dengan set_real_ip_from di nginx/nginx.conf
 
 volumes:
   kkb-data:
+
+networks:
+  kkb:
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+          gateway: 172.28.0.1   # cloudflared di host terlihat dari sini; dipercaya di nginx.conf

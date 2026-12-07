@@ -170,7 +170,21 @@ async def generate(title: str, body: str) -> tuple[dict, str]:
 
 
 async def run_assist(submission_id: str) -> None:
-    """Dijalankan di background setelah kiriman masuk in_review."""
+    """Dijalankan di background setelah kiriman masuk in_review. Kalau gagal di tengah jalan,
+    tandai failed supaya kurator bisa memprosesnya ulang (bukan macet di running)."""
+    try:
+        await _run_assist(submission_id)
+    except Exception:
+        log.exception("Bantuan AI untuk %s gagal", submission_id)
+        try:
+            with tx() as conn:
+                conn.execute("UPDATE story_submissions SET ai_status='failed' WHERE id=? AND status='in_review'",
+                             (submission_id,))
+        except Exception:
+            log.exception("Tidak bisa menandai %s sebagai failed", submission_id)
+
+
+async def _run_assist(submission_id: str) -> None:
     with tx() as conn:
         row = conn.execute("SELECT * FROM story_submissions WHERE id=?", (submission_id,)).fetchone()
         if not row or row["status"] != "in_review":
@@ -188,7 +202,7 @@ async def run_assist(submission_id: str) -> None:
         res, engine = await generate(sub["title"], sub["body"])
         res = _apply_tidy_guard(res, sub["body"])
 
-    assist ={**res, "duplicate_candidates": dups, "engine": engine, "generated_at": now_iso()}
+    assist = {**res, "duplicate_candidates": dups, "engine": engine, "generated_at": now_iso()}
     with tx() as conn:
         if engine != "none" and not cached:
             conn.execute("INSERT OR REPLACE INTO ai_cache(key, result, created_at) VALUES (?,?,?)",

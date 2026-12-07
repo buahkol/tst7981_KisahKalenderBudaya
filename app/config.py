@@ -9,7 +9,7 @@ def _env(name: str, default: str = "") -> str:
 class Settings:
     def __init__(self) -> None:
         self.db_path = _env("DB_PATH", "./data/kkb.db")
-        self.jwt_secret = _env("JWT_SECRET", "dev-secret-ganti-di-env")
+        self.jwt_secret = _env("JWT_SECRET")
         self.jwt_ttl_hours = int(_env("JWT_TTL_HOURS", "168"))
         # X-API-Key untuk panggilan antar-server (opsional untuk endpoint publik)
         self.api_keys = {k for k in _env("API_KEYS").split(",") if k}
@@ -33,6 +33,24 @@ class Settings:
 
         self.seed_on_start = _env("SEED_ON_START", "1") == "1"
         self.max_submissions_per_day = int(_env("MAX_SUBMISSIONS_PER_DAY", "5"))
+
+
+# Nilai contoh dari .env.example / versi lama. Siapa pun yang membaca repo tahu nilai ini.
+_PLACEHOLDERS = {"", "dev-secret-ganti-di-env", "ganti-dengan-openssl-rand-hex-32", "ganti-password-kurator"}
+
+
+def check_settings(s: "Settings") -> None:
+    """Dipanggil saat start. Tolak jalan dengan secret yang bisa ditebak, karena dengan JWT_SECRET
+    yang diketahui siapa pun bisa membuat token kurator sendiri."""
+    errors = []
+    if s.jwt_secret in _PLACEHOLDERS or len(s.jwt_secret) < 32:
+        errors.append("JWT_SECRET wajib diisi string acak minimal 32 karakter (openssl rand -hex 32)")
+    if s.bootstrap_curator_email and (
+        s.bootstrap_curator_password in _PLACEHOLDERS or len(s.bootstrap_curator_password) < 12
+    ):
+        errors.append("BOOTSTRAP_CURATOR_PASSWORD masih contoh atau kurang dari 12 karakter")
+    if errors:
+        raise RuntimeError("Konfigurasi tidak aman: " + "; ".join(errors))
 
 
 settings = Settings()

@@ -34,7 +34,7 @@ Layanan tetap berjalan penuh tanpa AI: kiriman langsung masuk antrian kurator de
 - **Endpoint baca** (kisah, acara, wilayah) publik, tanpa token, dibatasi 10 request/detik per IP.
 - **Pengguna aplikasi**: daftar lewat `POST /api/auth/register`, lalu pakai `access_token` sebagai `Authorization: Bearer <token>`.
 - **Kurator**: akun kurator pertama dibuat dari `.env`, kurator lain diangkat lewat `POST /api/users/{id}/role?role=curator`.
-- **Antar-server**: header `X-API-Key` (minta ke tim kami).
+- **Antar-server**: belum memakai `X-API-Key`. Endpoint baca publik, endpoint tulis memakai JWT di atas.
 
 ## Contoh request
 
@@ -71,7 +71,7 @@ app/
   main.py            # FastAPI app, startup (init DB, seed, kurator awal), /health
   config.py          # semua konfigurasi dari .env
   db.py              # skema SQLite + FTS5, domain_events (outbox sederhana)
-  auth.py            # JWT (pengguna) dan X-API-Key (antar-server)
+  auth.py            # JWT (pengguna); require_api_key belum dipakai endpoint mana pun
   domain.py          # aturan domain: validasi kiriman, CurationPolicy, PopularityPolicy, kalender
   ai.py              # Bantuan Kurasi AI + anti-corruption layer ke llama.cpp / DeepSeek, cek duplikat FTS5
   schemas.py         # request/response
@@ -119,7 +119,8 @@ Acara `annual` diproyeksikan ke tahun yang diminta dengan `date_confirmed: false
 ```bash
 pip install -r requirements-dev.txt
 pytest -q
-uvicorn app.main:app --reload        # buka http://localhost:8000/docs
+# server menolak start tanpa JWT_SECRET acak (min. 32 karakter)
+JWT_SECRET=$(openssl rand -hex 32) uvicorn app.main:app --reload   # buka http://localhost:8000/docs
 ```
 
 ## Setup di STB HG680P

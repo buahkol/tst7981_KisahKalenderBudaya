@@ -185,7 +185,7 @@
                     "kurasi"
                 ],
                 "summary": "Set Role",
-                "description": "Kurator mengangkat pengguna lain menjadi kurator (atau menurunkannya).",
+                "description": "Kurator mengangkat pengguna lain menjadi kurator (atau menurunkannya).\nKurator tidak bisa mengubah perannya sendiri, jadi selalu tersisa minimal satu kurator.",
                 "operationId": "set_role_api_users__user_id__role_post",
                 "parameters": [
                     {
@@ -1188,6 +1188,74 @@
                         }
                     }
                 ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/stories/{story_id}/takedown": {
+            "post": {
+                "tags": [
+                    "kisah",
+                    "kurasi"
+                ],
+                "summary": "Takedown Story",
+                "description": "Turunkan kisah yang sudah terbit (mis. ternyata memuat data pribadi atau SARA).\nKiriman asalnya ditandai rejected dengan alasan, supaya penulis tahu.",
+                "operationId": "takedown_story_api_stories__story_id__takedown_post",
+                "parameters": [
+                    {
+                        "name": "story_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Story Id"
+                        }
+                    },
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/TakedownIn"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "200": {
                         "description": "Successful Response",
@@ -2244,7 +2312,8 @@
                     "source_url": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 500
                             },
                             {
                                 "type": "null"
@@ -2282,7 +2351,9 @@
                     "name": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 150,
+                                "minLength": 3
                             },
                             {
                                 "type": "null"
@@ -2293,7 +2364,8 @@
                     "description": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 2000
                             },
                             {
                                 "type": "null"
@@ -2348,7 +2420,9 @@
                     "location_text": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 200,
+                                "minLength": 3
                             },
                             {
                                 "type": "null"
@@ -2401,7 +2475,8 @@
                     "source_url": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 500
                             },
                             {
                                 "type": "null"
@@ -2443,10 +2518,12 @@
                 "properties": {
                     "email": {
                         "type": "string",
+                        "maxLength": 120,
                         "title": "Email"
                     },
                     "password": {
                         "type": "string",
+                        "maxLength": 128,
                         "title": "Password"
                     }
                 },
@@ -2721,6 +2798,21 @@
                 },
                 "type": "object",
                 "title": "SubmissionPatch"
+            },
+            "TakedownIn": {
+                "properties": {
+                    "reason": {
+                        "type": "string",
+                        "maxLength": 1000,
+                        "minLength": 3,
+                        "title": "Reason"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "reason"
+                ],
+                "title": "TakedownIn"
             },
             "ValidationError": {
                 "properties": {

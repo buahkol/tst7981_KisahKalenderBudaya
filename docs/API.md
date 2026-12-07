@@ -1,0 +1,589 @@
+# Kisah & Kalender Budaya — API Reference for Partner Teams
+
+Core service for the **Jelajah Nusantara** ecosystem (Tubes II3160 TST × II3140 PWAM, ITB).
+It provides two curated, crowdsourced datasets for Bandung Raya:
+
+- **Cultural stories (kisah)** — community-submitted, AI-assisted, curator-published narratives
+  (`legenda`, `sejarah`, `tradisi`, `kuliner`), tagged with a region and an optional GPS point.
+- **Cultural events (kalender)** — a calendar of cultural events with dates, location, indoor/outdoor
+  setting, and expected attendance.
+
+Everything below is what another service can consume **without touching the database**.
+Public read endpoints are unauthenticated; writes are JWT-protected and mostly curator-only.
+
+- **Interactive docs:** `GET /docs` (Swagger UI) and `GET /openapi.json` (machine spec)
+- **Health:** `GET /health`
+
+---
+
+## 1. Base URL and environments
+
+| Environment | Base URL |
+|---|---|
+| Production | `https://ciciclaypot.stei.fun` |
+| Local dev | `http://localhost:8000` (uvicorn) or `http://localhost:8080` (via nginx) |
+
+All payloads are JSON. Timestamps are ISO-8601 UTC (`2026-04-20T09:15:00+00:00`). Dates are `YYYY-MM-DD`.
+Coordinates are **WGS84** (`lat`, `lon`).
+
+CORS is open by default (`CORS_ORIGINS=*`), so browser clients are fine.
+
+---
+
+## 2. Access tiers
+
+There are three tiers. The tier is decided per endpoint, not per caller.
+
+| Tier | Credential | Used by |
+|---|---|---|
+| **Public** | none | partner services reading stories/events/regions/feed |
+| **User** | `Authorization: Bearer <JWT>` | mobile app: profile, saved stories, submissions |
+| **Curator** | `Authorization: Bearer <JWT>` where `role == "curator"` | moderation, publishing, event CRUD |
+
+JWT is issued by `POST /api/auth/register` and `POST /api/auth/login`, signed HS256, valid for
+`JWT_TTL_HOURS` (default **168 h / 7 days**). There is no refresh endpoint — re-login when expired (401).
+
+> **X-API-Key is not active.** `app/auth.py` defines `require_api_key` and `.env` documents `API_KEYS`,
+> but no endpoint currently depends on it. Do not build an integration that relies on `X-API-Key`;
+> public read endpoints need no credential at all.
+
+### Rate limits (enforced by nginx, per client IP)
+
+| Scope | Limit |
+|---|---|
+| Public reads (`GET /api/*`, `/health`, `/docs`) | **10 req/s**, burst 40 |
+| Writes (`POST/PATCH/PUT/DELETE /api/*`, `/api/auth/*`) | **30 req/min**, burst 10 |
+
+Exceeding a limit returns **HTTP 429** with an HTML nginx body (not JSON). Handle 429 with backoff.
+
+### Error format
+
+FastAPI-style. Either a plain message:
+
+```json
+{ "detail": "Kisah tidak ditemukan" }
+```
+
+or a structured object (submission validation, duplicate rule, daily limit):
+
+```json
+{ "detail": { "code": "submission_invalid", "errors": ["Isi kisah harus 150 sampai 3000 karakter (sekarang 42)"] } }
+```
+
+Common codes: `400` bad request, `401` missing/invalid token, `403` not owner / not curator,
+`404` not found, `409` wrong state (e.g. editing a non-draft), `422` validation error,
+`429` rate limit or daily submission limit, `500` unexpected.
+
+---
+
+## 3. Endpoint index
+
+| # | Method | Path | Auth | Purpose |
+|---|---|---|---|---|
+| 1 | GET | `/health` | public | service status, dataset counts, AI status |
+| 2 | GET | `/api/stories` | public | list/filter/search published stories |
+| 3 | GET | `/api/stories/summaries` | public | top stories per region code (batch) |
+| 4 | GET | `/api/stories/nearby` | public | stories within a radius |
+| 5 | GET | `/api/stories/{story_id}` | public (+optional JWT) | full story detail |
+| 6 | GET | `/api/events` | public | event calendar with recurrence projection |
+| 7 | GET | `/api/events/{event_id}` | public | single event (raw record) |
+| 8 | GET | `/api/regions` | public | cultural regions + member region codes |
+| 9 | GET | `/api/regions/codes` | public | searchable region code dictionary |
+| 10 | GET | `/api/feed` | public | domain-event outbox (incremental sync) |
+| 11 | POST | `/api/auth/register` | public | create contributor, returns JWT |
+| 12 | POST | `/api/auth/login` | public | login, returns JWT |
+| 13 | GET | `/api/me` | user | own profile |
+| 14 | GET | `/api/me/saved` | user | own saved stories |
+| 15 | POST | `/api/stories/{story_id}/save` | user | save story |
+| 16 | DELETE | `/api/stories/{story_id}/save` | user | unsave story |
+| 17 | POST | `/api/submissions` | user | create story draft (optionally submit) |
+| 18 | GET | `/api/submissions` | user | list own submissions |
+| 19 | GET | `/api/submissions/{sid}` | user/curator | read one submission |
+| 20 | PATCH | `/api/submissions/{sid}` | user (owner) | edit draft / needs_revision |
+| 21 | POST | `/api/submissions/{sid}/submit` | user (owner) | push draft into review queue |
+| 22 | DELETE | `/api/submissions/{sid}` | user (owner) | delete own draft |
+| 23 | POST | `/api/users/{user_id}/role` | curator | promote/demote a user |
+| 24 | GET | `/api/review-queue` | curator | submissions awaiting moderation |
+| 25 | POST | `/api/review-queue/{sid}/ai-retry` | curator | re-run AI assist |
+| 26 | POST | `/api/review-queue/{sid}/decision` | curator | publish / reject / request revision |
+| 27 | POST | `/api/events` | curator | create event |
+| 28 | PATCH | `/api/events/{event_id}` | curator | update event |
+| 29 | DELETE | `/api/events/{event_id}` | curator | delete event |
+| 30 | POST | `/api/events/submit` | user | propose an event (enters `in_review`) |
+| 31 | GET | `/api/events/mine` | user | own proposed events with status |
+| 32 | GET | `/api/event-queue` | curator | proposed events awaiting review |
+| 33 | POST | `/api/event-queue/{event_id}/decision` | curator | publish / reject a proposed event |
+| 34 | POST | `/api/events/{event_id}/feature` | curator | mark a published event as Sorotan (paid highlight) |
+| 35 | POST | `/api/stories/{story_id}/takedown` | curator | unpublish a story (emits `StoryUnpublished`) |
+
+---
+
+## 4. Shared object shapes
+
+These appear inside multiple responses. `null` fields are always present unless noted.
+
+### Story (`story_out`)
+
+```json
+{
+  "id": "sty_AbCdEf123",
+  "region_code": "32.17.01",
+  "location": { "lat": -6.7596, "lon": 107.6098 },
+  "type": "legenda",
+  "title": "Sangkuriang dan Lahirnya Tangkuban Parahu",
+  "summary": "Menurut legenda Sunda, Sangkuriang adalah putra Dayang Sumbi ...",
+  "origin": "seed_ai",
+  "author_display": "Tim Kurator",
+  "local_label": false,
+  "read_count_7d": 12,
+  "save_count": 3,
+  "popularity": 21,
+  "published_at": "2025-11-22T21:59:00+00:00"
+}
+```
+
+- `type` ∈ `legenda | sejarah | tradisi | kuliner`
+- `origin` ∈ `community` (published submission) | `seed_ai` (seeded, AI-drafted, curator-reviewed)
+- `location` is `null` when the story has no point
+- `local_label`: `true` when the story's cultural region equals the author's home cultural region
+  (used as a "by a local" badge)
+- `read_count_7d` and `save_count` feed `popularity = read_count_7d + 3 × save_count`
+- Detail responses add: `body` (full text), `sources` (array), `related_story_ids` (array),
+  and `saved_by_me` when a valid user token is sent
+
+### Event occurrence (`event_out`)
+
+```json
+{
+  "id": "evt_XyZ789",
+  "region_code": "32.73.19",
+  "name": "Festival Budaya Sunda",
+  "description": "...",
+  "start_date": "2027-04-20",
+  "end_date": "2027-04-22",
+  "location": { "lat": -6.9175, "lon": 107.6093 },
+  "location_text": "Alun-alun Bandung",
+  "setting": "outdoor",
+  "expected_attendance": 5000,
+  "recurrence": "annual",
+  "source_url": "https://...",
+  "updated_at": "2026-01-10T08:00:00+00:00",
+  "date_confirmed": false,
+  "featured": false
+}
+```
+
+- `setting` ∈ `outdoor | indoor`
+- `recurrence` ∈ `annual | once`
+- `date_confirmed`: `true` if these dates are the curator-entered ones; `false` if the event is
+  `annual` and the dates were **projected** into the requested year. Show an "estimated date" hint
+  when `false`.
+- `distance_km` is added only when `lat`/`lon` are supplied to `/api/events`
+- `featured`: `true` while the event is a paid **Sorotan** highlight. It never changes ordering or
+  filtering of `/api/events` (still sorted by `start_date`); apps that show it must label it as sponsored.
+  Only `published` events are ever returned by the public endpoints.
+
+### Region objects
+
+```json
+// GET /api/regions
+{
+  "items": [
+    {
+      "id": "reg_bandung_kota",
+      "name": "Bandung Kota",
+      "parent": null,
+      "summary": "...",
+      "region_codes": [
+        { "code": "32.73.01", "name": "Sukasari", "kabkota": "Kota Bandung" }
+      ]
+    }
+  ]
+}
+
+// GET /api/regions/codes
+{
+  "items": [
+    { "code": "32.73.01", "name": "Sukasari", "kabkota": "Kota Bandung", "cultural_region_id": "reg_bandung_kota" }
+  ]
+}
+```
+
+Seeded coverage: **5 cultural regions**, **77 kecamatan** in Kota Bandung (`32.73`),
+Kabupaten Bandung (`32.04`), Kabupaten Bandung Barat (`32.17`), **20 stories**, **11 events**.
+
+Cultural region IDs: `reg_bandung_kota`, `reg_bandung_utara`, `reg_bandung_selatan`,
+`reg_bandung_timur`, `reg_bandung_barat`.
+
+---
+
+## 5. Public read endpoints (the integration surface)
+
+### 5.1 `GET /health`
+
+Liveness + dataset counters. Useful for uptime checks and "is AI available" status.
+
+```json
+{
+  "status": "ok",
+  "service": "kisah-kalender-budaya",
+  "stories": 20,
+  "events": 11,
+  "ai": { "local_configured": true, "deepseek_configured": true,
+          "last": { "engine": "local", "at": "2026-12-07T08:00:00+00:00", "ok": true } }
+}
+```
+
+### 5.2 `GET /api/stories` — list / filter / search
+
+| Query | Type | Default | Meaning |
+|---|---|---|---|
+| `region_code` | string | – | exact kecamatan code, e.g. `32.73.19` |
+| `cultural_region` | string | – | cultural region id, e.g. `reg_bandung_kota` |
+| `type` | string | – | `legenda\|sejarah\|tradisi\|kuliner` |
+| `q` | string | – | full-text search (SQLite FTS5); words are AND-ed |
+| `sort` | `popular\|newest` | `popular` | popularity desc, then newest; or newest only |
+| `limit` | int 1–100 | 20 | page size |
+| `offset` | int ≥0 | 0 | page offset |
+
+Response: `{ "total": <int>, "items": [Story, ...] }` (list form — no `body`).
+
+```bash
+curl "$BASE/api/stories?cultural_region=reg_bandung_kota&sort=popular&limit=5"
+curl "$BASE/api/stories?region_code=32.73.19&type=legenda&q=tangkuban"
+```
+
+### 5.3 `GET /api/stories/summaries` — batch per region
+
+Designed for route planners that need "top N stories for each of these kecamatan" in one call.
+
+| Query | Type | Default | Meaning |
+|---|---|---|---|
+| `region_codes` | string **required** | – | comma-separated codes; first 30 used |
+| `limit_per_region` | int 1–10 | 3 | top stories per code |
+
+```json
+{
+  "regions": {
+    "32.73.19": [
+      { "id": "sty_...", "title": "...", "summary": "...", "type": "tradisi", "popularity": 40 }
+    ],
+    "32.17.01": []
+  }
+}
+```
+
+Unknown codes return an empty array (not an error). This is the cheapest way to decorate a route.
+
+### 5.4 `GET /api/stories/nearby` — radius search
+
+| Query | Type | Default | Meaning |
+|---|---|---|---|
+| `lat`, `lon` | float **required** | – | WGS84 center |
+| `radius_km` | float 0–50 | 2.0 | search radius |
+| `limit` | int 1–100 | 20 | max results |
+
+Returns `{ "items": [ { ...Story, "distance_km": 1.23 } ] }`, sorted nearest-first.
+Items without a location are excluded.
+
+```bash
+curl "$BASE/api/stories/nearby?lat=-6.9175&lon=107.6093&radius_km=2"
+```
+
+### 5.5 `GET /api/stories/{story_id}` — detail
+
+| Query | Type | Default | Meaning |
+|---|---|---|---|
+| `count_read` | bool | `true` | increment the 7-day read counter (affects `popularity`) |
+
+Send `Authorization: Bearer <token>` to also get `saved_by_me`.
+
+> A reader (logged-in user, otherwise client IP) is counted at most once per story per day.
+>
+> **Integration tip:** `count_read=true` writes to the database. For crawlers, caches, or prefetch,
+> call with `count_read=false` to avoid inflating popularity. Details add `body`, `sources`,
+> `related_story_ids`.
+
+### 5.6 `GET /api/events` — calendar with recurrence projection
+
+| Query | Type | Default | Meaning |
+|---|---|---|---|
+| `region_code` | string | – | exact kecamatan code |
+| `cultural_region` | string | – | cultural region id |
+| `from` | date `YYYY-MM-DD` | today | window start |
+| `to` | date `YYYY-MM-DD` | `from + 90 days` | window end (max span **400 days**) |
+| `lat`, `lon` | float | – | center for radius filter (both required together) |
+| `radius_km` | float 1–100 | 5 | radius when `lat`/`lon` given |
+| `min_attendance` | int ≥0 | – | e.g. `5000` for large-scale events |
+| `setting` | `outdoor\|indoor` | – | venue type |
+
+Response: `{ "from": "...", "to": "...", "items": [EventOccurrence, ...] }`, sorted by `start_date`.
+**No pagination** — a 400-day window over annual events can return several occurrences per event.
+
+Key semantics:
+
+- **Recurrence projection:** `annual` events are projected into every year overlapping the window;
+  projected occurrences carry `date_confirmed: false`. `once` events appear only in their real window.
+- A multi-day event overlapping the window is returned with the original `start_date`/`end_date`
+  (not clipped to the window).
+- `min_attendance` and `setting` filter the base event, not individual occurrences.
+- `distance_km` is included per item when `lat`/`lon` are supplied.
+
+```bash
+# Jelajah Rute style
+curl "$BASE/api/events?region_code=32.73.19&from=2027-04-20&to=2027-04-26"
+# NusaJalur style
+curl "$BASE/api/events?lat=-6.9175&lon=107.6093&radius_km=2&from=2027-04-20&to=2027-04-26"
+# SIGAP style (big events only)
+curl "$BASE/api/events?from=2026-12-01&to=2027-03-31&min_attendance=5000"
+```
+
+### 5.7 `GET /api/events/{event_id}` — raw event
+
+Returns the stored record **without** occurrence projection (the base `start_date`/`end_date`,
+no `date_confirmed`, no `distance_km`). Use `/api/events` for calendar rendering.
+
+### 5.8 `GET /api/regions` and `GET /api/regions/codes`
+
+`/api/regions` gives the 5 cultural regions with their member kecamatan (useful for building filter
+chips). `/api/regions/codes?q=tangkuban` searches `name`, `kabkota`, and `code` (LIKE, case-insensitive
+for ASCII) and returns the flat dictionary with `cultural_region_id`.
+
+### 5.9 `GET /api/feed` — incremental sync / event outbox
+
+| Query | Type | Default | Meaning |
+|---|---|---|---|
+| `since` | int | 0 | last seen `seq`; return events with `seq > since` |
+| `limit` | int 1–200 | 50 | batch size |
+
+Only `StoryPublished`, `StoryUnpublished` and `EventScheduled` are exposed (other internal events are
+filtered out). On `StoryUnpublished` (payload `{story_id, region_code}`), drop the story from any cache.
+
+```json
+{
+  "items": [
+    { "seq": 42, "type": "StoryPublished",
+      "payload": { "story_id": "sty_...", "submission_id": "sub_...", "region_code": "32.73.19" },
+      "created_at": "2026-04-20T10:00:00+00:00" },
+    { "seq": 43, "type": "EventScheduled",
+      "payload": { "event_id": "evt_...", "region_code": "32.73.19", "start_date": "2027-04-20" },
+      "created_at": "..." }
+  ]
+}
+```
+
+Poll with `since = max(seq)` from the previous page to build a cache or trigger notifications.
+Note: `EventScheduled` is also emitted for updates (with `updated: true`) and does not carry the
+new dates — re-fetch `/api/events/{id}` when you see it.
+
+---
+
+## 6. Authenticated (app) endpoints
+
+These exist so a mobile app can register users, save stories, and submit contributions. Most partner
+teams reading data do **not** need them, but they are documented for completeness.
+
+### 6.1 Register / login
+
+`POST /api/auth/register` — body `{ email, password (≥8), display_name (2–60), home_region_code? }`.
+`201` with `{ access_token, token_type: "bearer", user }`. `409` if email exists, `422` if
+`home_region_code` is unknown.
+
+`POST /api/auth/login` — body `{ email, password }` → `{ access_token, token_type, user }`, `401` on bad credentials.
+
+`user` = `{ id, email, display_name, role, home_region_code, published_count }`.
+
+### 6.2 Profile and saved stories
+
+- `GET /api/me` → the `user` object.
+- `GET /api/me/saved` → `{ items: [ { ...Story, saved_at } ] }`.
+- `POST /api/stories/{id}/save` → `{ story_id, saved: true }` (idempotent), `404` if story missing.
+- `DELETE /api/stories/{id}/save` → `{ story_id, saved: false }`.
+
+### 6.3 Submissions (contribution flow)
+
+`POST /api/submissions` — create a **draft**. Query `submit=true` sends it straight to review.
+
+Body:
+
+```json
+{
+  "region_code": "32.04.32",
+  "type": "tradisi",
+  "title": "Kendang Penenang Sawah",
+  "body": "<150–3000 characters>",
+  "lat": -6.9,
+  "lon": 107.6,
+  "sources": [
+    { "kind": "wikipedia", "url_or_ref": "https://id.wikipedia.org/...", "license": "CC BY-SA 4.0", "retrieved_at": "2026-01-01" }
+  ],
+  "oral_knowledge": false
+}
+```
+
+- `sources[].kind` ∈ `wikipedia | buku | wawancara_warga | artikel | lainnya`
+- Either at least one source **or** `oral_knowledge: true` is required to submit.
+- Body length must be **150–3000** characters at submit time.
+- Max **5 submissions per rolling 24 h** per user (`MAX_SUBMISSIONS_PER_DAY`); `429` when exceeded.
+
+Submission status machine: `draft → in_review → published | rejected | needs_revision`
+(`needs_revision` can be edited and resubmitted, returning to `in_review`).
+
+Other endpoints:
+
+- `GET /api/submissions?status=draft` → own submissions, newest first.
+- `GET /api/submissions/{sid}` → owner or curator, else `404`.
+- `PATCH /api/submissions/{sid}` → only when `draft` or `needs_revision`; resets to `draft`.
+- `POST /api/submissions/{sid}/submit` → validates and queues AI assist.
+- `DELETE /api/submissions/{sid}` → only own `draft` (`409` otherwise).
+
+`submission_out` includes `status`, `ai_status` (`none|queued|running|done|failed`), `ai_assist`
+(summary, `tidied_body`, duplicate candidates), and `review` (curator decision + reason) when present.
+
+### 6.4 Curator-only operations
+
+- `POST /api/users/{user_id}/role?role=contributor|curator` — promote/demote (`403` if caller not curator,
+  `409` if a curator tries to change their own role, so at least one curator always remains).
+- `POST /api/stories/{story_id}/takedown` — body `{ reason }`: remove a published story (e.g. it turned out
+  to contain personal data). The source submission becomes `rejected` with the reason, the author's
+  `published_count` drops by one, and `StoryUnpublished` is emitted.
+- `GET /api/review-queue` — `{ items: [ { ...Submission, author_name } ] }` for `in_review`.
+- `POST /api/review-queue/{sid}/ai-retry` — re-queue AI assist.
+- `POST /api/review-queue/{sid}/decision` — body `{ decision, reason?, use_tidied_body?, summary?, duplicate_resolution? }`:
+  - `decision` ∈ `published | rejected | needs_revision`
+  - `reason` **required** for reject / needs_revision
+  - a curator cannot decide on their own submission (`403`)
+  - if AI flagged duplicates, publishing requires `duplicate_resolution.kind` = `distinct` or `linked`
+    (`duplicate` forces rejection); `linked` requires `story_id` of an existing published story
+  - publishing creates the story, indexes it for FTS, bumps the author's `published_count`,
+    and emits `StoryPublished`
+
+- Event CRUD (`POST/PATCH/DELETE /api/events`) is curator-only; `DELETE` returns `204` (`404` if unknown).
+- Event validation: `source_url` must be `http(s)://`; years 2000–2100; duration at most 90 days.
+  In `PATCH`, sending `null` for a required field returns `422` (only `description`/`source_url`
+  can be cleared).
+
+### 6.5 Event listing by organizers (Sorotan)
+
+Any logged-in user (e.g. an event organizer) can propose an event; a curator reviews it before it appears.
+
+- `POST /api/events/submit` — same body as `POST /api/events`; returns the event with `status: "in_review"`.
+  Max 5 events `in_review` per user (`429`).
+- `GET /api/events/mine` — `{ items: [ { ...Event, status, review_note, featured_until } ] }`.
+- `GET /api/events/{id}` — events not yet `published` return `404` except to their proposer or a curator.
+- `GET /api/event-queue` (curator) — events with `status = in_review`.
+- `POST /api/event-queue/{id}/decision` (curator) — body `{ decision: "published"|"rejected", reason?, expected_attendance? }`:
+  - `reason` **required** when rejecting; a curator cannot review an event they proposed (`403`)
+  - `expected_attendance` lets the curator set the figure partners such as SIGAP rely on
+  - publishing emits `EventScheduled`; nothing is emitted while the event is `in_review`
+- `POST /api/events/{id}/feature` (curator) — body `{ weeks: 1..12 }`, after the organizer's payment is
+  confirmed (MVP: manual transfer). Sets `featured_until`; an active highlight is extended from its end.
+  At most **3** active Sorotan per cultural region (`409` when full); only `published` events (`409` otherwise).
+
+---
+
+## 7. What this API gives another team
+
+### 7.1 For **Jelajah Rute** (route/itinerary planner)
+
+- Decorate each kecamatan on a route with **top cultural stories**:
+  `GET /api/stories/summaries?region_codes=32.73.19,32.17.01&limit_per_region=3`
+  → one round-trip, includes `title`, `summary`, `type`, `popularity`, `id` for a detail link.
+- Attach **events happening during the trip window**:
+  `GET /api/events?region_code=32.73.19&from=2027-04-20&to=2027-04-26`
+  → exact kecamatan + date slice, recurrence already projected.
+- Build region pickers from `GET /api/regions`.
+
+### 7.2 For **NusaJalur** (location-based exploration)
+
+- **Stories near a point:** `GET /api/stories/nearby?lat=...&lon=...&radius_km=2`
+  → sorted by `distance_km`, ready to render as map pins.
+- **Events near a point:** `GET /api/events?lat=...&lon=...&radius_km=2&from=...&to=...`
+  → same object with `distance_km`.
+- Both return stable `id`s so you can deep-link into the detail pages.
+- Stories with no coordinates are excluded from radius queries — surface them via `region_code` instead.
+
+### 7.3 For **SIGAP** (large-event awareness)
+
+- **High-attendance events in a period:**
+  `GET /api/events?from=2026-12-01&to=2027-03-31&min_attendance=5000`
+  → `expected_attendance`, `setting`, `location_text`, `recurrence`, `date_confirmed`.
+- Use `date_confirmed: false` to label projected annual dates as estimates.
+- `setting: "outdoor"` helps weather/field decisions.
+
+### 7.4 For any cache / notification service
+
+- `GET /api/feed?since=<seq>` is a pull-based outbox. Store the max `seq`, poll periodically,
+  and react to `StoryPublished` / `EventScheduled`.
+- All list endpoints are read-only and safe to cache; only story detail increments counters
+  (`count_read=false` disables that).
+
+### 7.5 What the data guarantees
+
+- Only **curator-published** stories are exposed by `/api/stories*` — drafts, pending, and rejected
+  submissions never leak to public endpoints.
+- `published_at`, `region_code`, `type`, and `summary` are always present on a story.
+- Events always have non-null `lat`, `lon`, `location_text`, `setting`, `start_date`, `end_date`.
+- Region codes are Kepmendagri-style (`32.73.19`), so they join cleanly with external wilayah datasets.
+
+---
+
+## 8. Domain rules worth knowing as a consumer
+
+- **Popularity** = reads in the last 7 rolling days + 3 × saves. Recomputed hourly and on read/save.
+  Do not treat it as an all-time view count.
+- **Local label** (`local_label`) means the story's cultural region matches the contributor's home
+  cultural region — a provenance signal, not a verification badge.
+- **Annual events** are projected; `date_confirmed=false` until a curator updates the year's dates.
+- **`needs_revision`** submissions are editable by their author and re-enter the queue.
+- Every publish/reject emits a domain event (only the two publish types are exposed via `/api/feed`).
+- The service runs fully **without AI**: submissions still queue for manual curation. AI only
+  suggests summaries/spelling fixes and flags duplicate candidates; it never publishes.
+
+---
+
+## 9. Known limitations / gotchas
+
+- **No `X-API-Key` enforcement** today (see §2) — public reads are open, writes use JWT only.
+- **`/api/events` is not paginated.** Keep `from`/`to` windows tight (≤ 90 days recommended) and use
+  `region_code`/`cultural_region`/`radius_km` to bound results.
+- **`/api/events/{id}` is raw** (no recurrence projection, no `date_confirmed`). Use the list endpoint
+  for calendar math.
+- **Radius filters use a bounding box prefilter + haversine**, so results are accurate but a
+  very large `radius_km` over dense data costs more.
+- **Rate limit 429 responses are nginx HTML**, not JSON — parse defensively.
+- **No ETag/If-None-Match or `updated_since` on stories.** Use `/api/feed` for change tracking.
+- **Story detail has a write side effect** (`count_read`); disable it for bots/prefetch.
+- **`q` uses FTS5 with quoted words AND-ed**; no fuzzy matching, no stemming.
+- **Seed data is demo-grade**: 20 stories / 11 events, with dates and attendance estimates that
+  curators are expected to refresh. Check `origin: "seed_ai"` if provenance matters.
+
+---
+
+## 10. Quick-start for a partner service
+
+```bash
+BASE=https://<nama>.stei.fun
+
+# 1. Smoke test
+curl -s "$BASE/health" | python3 -m json.tool
+
+# 2. Get region catalog
+curl -s "$BASE/api/regions/codes?q=bandung" | python3 -m json.tool
+
+# 3. Top stories for a route (one call, many codes)
+curl -s "$BASE/api/stories/summaries?region_codes=32.73.19,32.17.01&limit_per_region=3" | python3 -m json.tool
+
+# 4. Events on a trip window, big ones only
+curl -s "$BASE/api/events?region_code=32.73.19&from=2027-04-20&to=2027-04-26&min_attendance=1000" | python3 -m json.tool
+
+# 5. Nearby stories for a map
+curl -s "$BASE/api/stories/nearby?lat=-6.9175&lon=107.6093&radius_km=2" | python3 -m json.tool
+
+# 6. Incremental sync loop
+SEQ=0
+curl -s "$BASE/api/feed?since=$SEQ&limit=200" | python3 -m json.tool
+```
+
+If you need write access (publishing events, curating stories), request a **curator account** from the
+team — see `POST /api/users/{user_id}/role` for how existing curators grant it.

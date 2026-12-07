@@ -104,7 +104,11 @@ def tx():
 
 
 def get_db():
-    """FastAPI dependency: satu koneksi per request, commit di akhir."""
+    """FastAPI dependency: satu koneksi per request, commit di akhir.
+
+    Selalu dipakai sebagai Depends(get_db, scope="function"). Dengan scope bawaan ("request"),
+    FastAPI baru menjalankan kode sesudah yield SETELAH respons terkirim: klien sudah menerima 201
+    padahal commit belum terjadi (dan bisa gagal), dan request berikutnya bisa membaca data lama."""
     with tx() as conn:
         yield conn
 

@@ -1,14 +1,39 @@
 """Konteks Arsip Kisah: baca kisah, simpan, skor populer, API untuk layanan lain."""
+import json
 from datetime import date
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
-from ..auth import current_user, optional_user
-from ..db import get_db, now_iso
+from ..auth import current_user, optional_user, require_curator
+from ..db import emit, get_db, now_iso
 from ..domain import bbox, haversine_km, recompute_popularity
-from ..schemas import story_out
+from ..schemas import TakedownIn, story_out
 
 router = APIRouter(prefix="/api/stories", tags=["kisah"])
+
+
+def fts_query(q: str) -> str | None:
+    """Ubah teks bebas jadi query FTS5 yang aman: tiap kata dijadikan frasa berkutip, tanda kutip
+    di dalam kata digandakan. Tanpa ini input seperti a"b atau "" memicu syntax error -> HTTP 500."""
+    words = [w.replace('"', '""') for w in q.split() if w.replace('"', '').strip()]
+    return " ".join(f'"{w}"' for w in words) or None
+
+
+# Satu pembaca dihitung sekali per kisah per hari, supaya skor populer tidak bisa digelembungkan
+# hanya dengan me-refresh halaman. Disimpan di memori (1 worker), dikosongkan setiap ganti hari.
+_reads_seen: dict[str, set[tuple[str, str]]] = {}
+
+
+def _first_read_today(story_id: str, reader: str) -> bool:
+    day = date.today().isoformat()
+    if day not in _reads_seen:
+        _reads_seen.clear()
+        _reads_seen[day] = set()
+    seen = _reads_seen[day]
+    if (story_id, reader) in seen:
+        return False
+    seen.add((story_id, reader))
+    return True
 
 
 @router.get("")
@@ -20,7 +45,7 @@ def list_stories(
     sort: str = Query("popular", pattern="^(popular|newest)$"),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     where, args = ["1=1"], []
     if region_code:
@@ -29,9 +54,10 @@ def list_stories(
         where.append("rc.cultural_region_id=?"); args.append(cultural_region)
     if type:
         where.append("s.type=?"); args.append(type)
-    if q:
+    match = fts_query(q) if q else None
+    if match:
         where.append("s.id IN (SELECT story_id FROM stories_fts WHERE stories_fts MATCH ?)")
-        args.append(" ".join(f'"{w}"' for w in q.split() if w.strip('"')))
+        args.append(match)
     order = "s.popularity DESC, s.published_at DESC" if sort == "popular" else "s.published_at DESC"
     sql = f"FROM stories s JOIN region_codes rc ON rc.code=s.region_code WHERE {' AND '.join(where)}"
     total = conn.execute(f"SELECT COUNT(*) {sql}", args).fetchone()[0]
@@ -43,7 +69,7 @@ def list_stories(
 def summaries(
     region_codes: str = Query(..., description="kode wilayah dipisah koma, mis. 32.73.09,32.17.01"),
     limit_per_region: int = Query(3, ge=1, le=10),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Untuk Jelajah Rute: ringkasan kisah terpopuler per kode wilayah."""
     out = {}
@@ -59,7 +85,7 @@ def summaries(
 
 @router.get("/nearby")
 def nearby(lat: float, lon: float, radius_km: float = Query(2.0, gt=0, le=50),
-           limit: int = Query(20, ge=1, le=100), conn=Depends(get_db)):
+           limit: int = Query(20, ge=1, le=100), conn=Depends(get_db, scope="function")):
     """Untuk NusaJalur: kisah bertitik lokasi di sekitar koordinat."""
     a, b, c, d = bbox(lat, lon, radius_km)
     rows = conn.execute(
@@ -75,11 +101,13 @@ def nearby(lat: float, lon: float, radius_km: float = Query(2.0, gt=0, le=50),
 
 
 @router.get("/{story_id}")
-def get_story(story_id: str, count_read: bool = True, conn=Depends(get_db), user=Depends(optional_user)):
+def get_story(story_id: str, request: Request, count_read: bool = True,
+              conn=Depends(get_db, scope="function"), user=Depends(optional_user)):
     row = conn.execute("SELECT * FROM stories WHERE id=?", (story_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Kisah tidak ditemukan")
-    if count_read:
+    reader = f"u:{user['id']}" if user else f"ip:{request.client.host if request.client else '-'}"
+    if count_read and _first_read_today(story_id, reader):
         conn.execute(
             "INSERT INTO story_reads_daily(story_id, day, n) VALUES (?,?,1) "
             "ON CONFLICT(story_id, day) DO UPDATE SET n=n+1", (story_id, date.today().isoformat()),
@@ -94,7 +122,7 @@ def get_story(story_id: str, count_read: bool = True, conn=Depends(get_db), user
 
 
 @router.post("/{story_id}/save")
-def save_story(story_id: str, user=Depends(current_user), conn=Depends(get_db)):
+def save_story(story_id: str, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     if not conn.execute("SELECT 1 FROM stories WHERE id=?", (story_id,)).fetchone():
         raise HTTPException(404, "Kisah tidak ditemukan")
     conn.execute("INSERT OR IGNORE INTO saved_stories(user_id, story_id, saved_at) VALUES (?,?,?)",
@@ -104,7 +132,29 @@ def save_story(story_id: str, user=Depends(current_user), conn=Depends(get_db)):
 
 
 @router.delete("/{story_id}/save")
-def unsave_story(story_id: str, user=Depends(current_user), conn=Depends(get_db)):
+def unsave_story(story_id: str, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     conn.execute("DELETE FROM saved_stories WHERE user_id=? AND story_id=?", (user["id"], story_id))
     recompute_popularity(conn, story_id)
     return {"story_id": story_id, "saved": False}
+
+
+@router.post("/{story_id}/takedown", tags=["kurasi"])
+def takedown_story(story_id: str, body: TakedownIn, curator=Depends(require_curator),
+                   conn=Depends(get_db, scope="function")):
+    """Turunkan kisah yang sudah terbit (mis. ternyata memuat data pribadi atau SARA).
+    Kiriman asalnya ditandai rejected dengan alasan, supaya penulis tahu."""
+    row = conn.execute("SELECT * FROM stories WHERE id=?", (story_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Kisah tidak ditemukan")
+    for sql in ("DELETE FROM stories_fts WHERE story_id=?", "DELETE FROM saved_stories WHERE story_id=?",
+                "DELETE FROM story_reads_daily WHERE story_id=?", "DELETE FROM stories WHERE id=?"):
+        conn.execute(sql, (story_id,))
+    if row["author_id"]:
+        conn.execute("UPDATE users SET published_count=MAX(published_count-1, 0) WHERE id=?", (row["author_id"],))
+    if row["submission_id"]:
+        review = {"decision": "rejected", "reason": f"Diturunkan kurator setelah terbit: {body.reason.strip()}",
+                  "curator_id": curator["id"], "duplicate_resolution": None, "decided_at": now_iso()}
+        conn.execute("UPDATE story_submissions SET status='rejected', review=?, story_id=NULL, updated_at=? "
+                     "WHERE id=?", (json.dumps(review, ensure_ascii=False), now_iso(), row["submission_id"]))
+    emit(conn, "StoryUnpublished", {"story_id": story_id, "region_code": row["region_code"]})
+    return {"story_id": story_id, "unpublished": True}

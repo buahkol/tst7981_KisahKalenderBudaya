@@ -1,12 +1,37 @@
 """Bentuk request/response (Pydantic) dan helper serialisasi baris DB."""
 import json
+import re
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from .domain import is_featured
 
 StoryType = Literal["legenda", "sejarah", "tradisi", "kuliner"]
+
+EMAIL_RE = re.compile(r"^[^\s@]+@[^\s@]+\.[^\s@]+$")
+HTTP_URL_RE = re.compile(r"^https?://[^\s]+$", re.I)
+
+
+def _http_url(v: str | None) -> str | None:
+    """Link yang dibuka app (Linking.openURL) harus http(s): javascript:, intent:, dll. ditolak."""
+    if v is None:
+        return None
+    v = v.strip()
+    if not v:
+        return None
+    if not HTTP_URL_RE.match(v):
+        raise ValueError("harus berupa link yang diawali http:// atau https://")
+    return v
+
+
+def _reject_nulls(data, fields: set[str]):
+    """Di PATCH, field yang dikirim eksplisit null untuk kolom NOT NULL dulu memicu HTTP 500."""
+    if isinstance(data, dict):
+        bad = sorted(k for k in fields if k in data and data[k] is None)
+        if bad:
+            raise ValueError(f"field berikut tidak boleh null: {', '.join(bad)}")
+    return data
 
 
 class RegisterIn(BaseModel):
@@ -15,10 +40,26 @@ class RegisterIn(BaseModel):
     display_name: str = Field(min_length=2, max_length=60)
     home_region_code: str | None = None
 
+    @field_validator("email")
+    @classmethod
+    def _email(cls, v: str) -> str:
+        v = v.strip().lower()
+        if not EMAIL_RE.match(v):
+            raise ValueError("format email tidak valid")
+        return v
+
+    @field_validator("display_name")
+    @classmethod
+    def _name(cls, v: str) -> str:
+        v = v.strip()
+        if len(v) < 2:
+            raise ValueError("nama tampilan minimal 2 karakter (tanpa spasi di ujung)")
+        return v
+
 
 class LoginIn(BaseModel):
-    email: str
-    password: str
+    email: str = Field(max_length=120)
+    password: str = Field(max_length=128)
 
 
 class SourceIn(BaseModel):
@@ -49,10 +90,18 @@ class SubmissionPatch(BaseModel):
     sources: list[SourceIn] | None = None
     oral_knowledge: bool | None = None
 
+    _not_null = model_validator(mode="before")(
+        classmethod(lambda cls, d: _reject_nulls(d, {"region_code", "type", "title", "body", "sources",
+                                                     "oral_knowledge"})))
+
 
 class DuplicateResolution(BaseModel):
     kind: Literal["distinct", "linked", "duplicate"]
     story_id: str | None = None
+
+
+class TakedownIn(BaseModel):
+    reason: str = Field(min_length=3, max_length=1000)
 
 
 class DecisionIn(BaseModel):
@@ -75,22 +124,30 @@ class EventIn(BaseModel):
     setting: Literal["outdoor", "indoor"]
     expected_attendance: int = Field(0, ge=0)
     recurrence: Literal["annual", "once"] = "once"
-    source_url: str | None = None
+    source_url: str | None = Field(None, max_length=500)
+
+    _url = field_validator("source_url")(classmethod(lambda cls, v: _http_url(v)))
 
 
 class EventPatch(BaseModel):
     region_code: str | None = None
-    name: str | None = None
-    description: str | None = None
+    name: str | None = Field(None, min_length=3, max_length=150)
+    description: str | None = Field(None, max_length=2000)
     start_date: str | None = None
     end_date: str | None = None
     lat: float | None = None
     lon: float | None = None
-    location_text: str | None = None
+    location_text: str | None = Field(None, min_length=3, max_length=200)
     setting: Literal["outdoor", "indoor"] | None = None
     expected_attendance: int | None = Field(None, ge=0)
     recurrence: Literal["annual", "once"] | None = None
-    source_url: str | None = None
+    source_url: str | None = Field(None, max_length=500)
+
+    _url = field_validator("source_url")(classmethod(lambda cls, v: _http_url(v)))
+    _not_null = model_validator(mode="before")(
+        classmethod(lambda cls, d: _reject_nulls(d, {"region_code", "name", "start_date", "end_date", "lat", "lon",
+                                                     "location_text", "setting", "expected_attendance",
+                                                     "recurrence"})))
 
 
 class EventDecisionIn(BaseModel):

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..auth import current_user, new_id, optional_user, require_curator
 from ..db import emit, get_db, now_iso
-from ..domain import (FEATURE_MAX_PER_REGION, PENDING_EVENTS_MAX, bbox, feature_until, haversine_km,
+from ..domain import (EVENT_MAX_DAYS, EVENT_YEAR_MAX, EVENT_YEAR_MIN, FEATURE_MAX_PER_REGION, PENDING_EVENTS_MAX, bbox, feature_until, haversine_km,
                       is_featured, occurrences, validate_point)
 from ..schemas import EventDecisionIn, EventIn, EventPatch, FeatureIn, event_out
 
@@ -16,15 +16,20 @@ router = APIRouter(prefix="/api", tags=["kalender & wilayah"])
 def _parse_date(s: str, name: str) -> date:
     try:
         return date.fromisoformat(s)
-    except ValueError:
+    except (TypeError, ValueError):
         raise HTTPException(422, f"{name} harus berformat YYYY-MM-DD")
 
 
 def _check_event(conn, ev: dict) -> None:
     if not conn.execute("SELECT 1 FROM region_codes WHERE code=?", (ev["region_code"],)).fetchone():
         raise HTTPException(422, "region_code tidak dikenal")
-    if _parse_date(ev["end_date"], "end_date") < _parse_date(ev["start_date"], "start_date"):
+    start, end = _parse_date(ev["start_date"], "start_date"), _parse_date(ev["end_date"], "end_date")
+    if end < start:
         raise HTTPException(422, "end_date tidak boleh sebelum start_date")
+    if not (EVENT_YEAR_MIN <= start.year <= EVENT_YEAR_MAX and end.year <= EVENT_YEAR_MAX):
+        raise HTTPException(422, f"Tahun acara harus di antara {EVENT_YEAR_MIN} dan {EVENT_YEAR_MAX}")
+    if (end - start).days + 1 > EVENT_MAX_DAYS:
+        raise HTTPException(422, f"Durasi acara maksimal {EVENT_MAX_DAYS} hari")
     validate_point(ev["lat"], ev["lon"], required=True)
 
 
@@ -39,7 +44,7 @@ def list_events(
     radius_km: float | None = Query(None, gt=0, le=100),
     min_attendance: int | None = Query(None, ge=0),
     setting: str | None = Query(None, pattern="^(outdoor|indoor)$"),
-    conn=Depends(get_db),
+    conn=Depends(get_db, scope="function"),
 ):
     """Dipakai Jelajah Rute (region_code+tanggal), NusaJalur (lat/lon/radius), SIGAP (min_attendance)."""
     frm = _parse_date(from_, "from") if from_ else date.today()
@@ -105,7 +110,7 @@ def _emit_scheduled(conn, row) -> None:
 
 # ---------- Pengajuan acara oleh pengguna (penyelenggara) ----------
 @router.post("/events/submit", status_code=201, tags=["listing acara"])
-def submit_event(body: EventIn, user=Depends(current_user), conn=Depends(get_db)):
+def submit_event(body: EventIn, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     """Pengguna mana pun bisa mengajukan acara; acara baru tampil setelah disetujui kurator."""
     pending = conn.execute("SELECT COUNT(*) FROM cultural_events WHERE created_by=? AND status='in_review'",
                            (user["id"],)).fetchone()[0]
@@ -116,20 +121,20 @@ def submit_event(body: EventIn, user=Depends(current_user), conn=Depends(get_db)
 
 
 @router.get("/events/mine", tags=["listing acara"])
-def my_events(user=Depends(current_user), conn=Depends(get_db)):
+def my_events(user=Depends(current_user), conn=Depends(get_db, scope="function")):
     rows = conn.execute("SELECT * FROM cultural_events WHERE created_by=? ORDER BY updated_at DESC",
                         (user["id"],)).fetchall()
     return {"items": [event_out(r, owner_view=True) for r in rows]}
 
 
 @router.get("/event-queue", tags=["listing acara"])
-def event_queue(curator=Depends(require_curator), conn=Depends(get_db)):
+def event_queue(curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     rows = conn.execute("SELECT * FROM cultural_events WHERE status='in_review' ORDER BY updated_at").fetchall()
     return {"items": [event_out(r, owner_view=True) for r in rows]}
 
 
 @router.post("/event-queue/{event_id}/decision", tags=["listing acara"])
-def decide_event(event_id: str, body: EventDecisionIn, curator=Depends(require_curator), conn=Depends(get_db)):
+def decide_event(event_id: str, body: EventDecisionIn, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     row = _get_event(conn, event_id)
     if row["status"] != "in_review":
         raise HTTPException(409, "Acara tidak sedang menunggu tinjauan")
@@ -148,7 +153,7 @@ def decide_event(event_id: str, body: EventDecisionIn, curator=Depends(require_c
 
 
 @router.post("/events/{event_id}/feature", tags=["listing acara"])
-def feature_event(event_id: str, body: FeatureIn, curator=Depends(require_curator), conn=Depends(get_db)):
+def feature_event(event_id: str, body: FeatureIn, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     """Jadikan Sorotan setelah pembayaran diterima (MVP: transfer manual, dicek kurator)."""
     row = _get_event(conn, event_id)
     if row["status"] != "published":
@@ -168,7 +173,7 @@ def feature_event(event_id: str, body: FeatureIn, curator=Depends(require_curato
 
 
 @router.get("/events/{event_id}")
-def get_event(event_id: str, conn=Depends(get_db), user=Depends(optional_user)):
+def get_event(event_id: str, conn=Depends(get_db, scope="function"), user=Depends(optional_user)):
     row = _get_event(conn, event_id)
     is_owner = user is not None and (user["id"] == row["created_by"] or user["role"] == "curator")
     if row["status"] != "published" and not is_owner:
@@ -177,7 +182,7 @@ def get_event(event_id: str, conn=Depends(get_db), user=Depends(optional_user)):
 
 
 @router.post("/events", status_code=201)
-def create_event(body: EventIn, curator=Depends(require_curator), conn=Depends(get_db)):
+def create_event(body: EventIn, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     eid = _insert_event(conn, body.model_dump(), curator, "published")
     row = _get_event(conn, eid)
     _emit_scheduled(conn, row)
@@ -185,7 +190,7 @@ def create_event(body: EventIn, curator=Depends(require_curator), conn=Depends(g
 
 
 @router.patch("/events/{event_id}")
-def update_event(event_id: str, body: EventPatch, curator=Depends(require_curator), conn=Depends(get_db)):
+def update_event(event_id: str, body: EventPatch, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     row = _get_event(conn, event_id)
     changes = body.model_dump(exclude_unset=True)
     _check_event(conn, {**dict(row), **changes})
@@ -198,12 +203,13 @@ def update_event(event_id: str, body: EventPatch, curator=Depends(require_curato
 
 
 @router.delete("/events/{event_id}", status_code=204)
-def delete_event(event_id: str, curator=Depends(require_curator), conn=Depends(get_db)):
-    conn.execute("DELETE FROM cultural_events WHERE id=?", (event_id,))
+def delete_event(event_id: str, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
+    if not conn.execute("DELETE FROM cultural_events WHERE id=?", (event_id,)).rowcount:
+        raise HTTPException(404, "Acara tidak ditemukan")
 
 
 @router.get("/regions")
-def regions(conn=Depends(get_db)):
+def regions(conn=Depends(get_db, scope="function")):
     regs = conn.execute("SELECT * FROM cultural_regions ORDER BY name").fetchall()
     codes = conn.execute("SELECT * FROM region_codes ORDER BY code").fetchall()
     by = {}
@@ -214,7 +220,7 @@ def regions(conn=Depends(get_db)):
 
 
 @router.get("/regions/codes")
-def region_codes(q: str | None = None, conn=Depends(get_db)):
+def region_codes(q: str | None = None, conn=Depends(get_db, scope="function")):
     sql, args = "SELECT * FROM region_codes", []
     if q:
         sql += " WHERE name LIKE ? OR kabkota LIKE ? OR code LIKE ?"
@@ -224,10 +230,10 @@ def region_codes(q: str | None = None, conn=Depends(get_db)):
 
 
 @router.get("/feed", tags=["feed"])
-def feed(since: int = 0, limit: int = Query(50, ge=1, le=200), conn=Depends(get_db)):
+def feed(since: int = 0, limit: int = Query(50, ge=1, le=200), conn=Depends(get_db, scope="function")):
     """Domain event (opsional): StoryPublished, EventScheduled, dll. Ambil berkala dengan ?since=<seq>."""
     rows = conn.execute(
-        "SELECT * FROM domain_events WHERE seq>? AND type IN ('StoryPublished','EventScheduled') "
+        "SELECT * FROM domain_events WHERE seq>? AND type IN ('StoryPublished','StoryUnpublished','EventScheduled') "
         "ORDER BY seq LIMIT ?", (since, limit)
     ).fetchall()
     return {"items": [{"seq": r["seq"], "type": r["type"], "payload": json.loads(r["payload"]),

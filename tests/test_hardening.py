@@ -1,0 +1,194 @@
+# Regresi untuk celah yang ditemukan saat audit (Des 2026). Variabel lingkungan uji ada di conftest.py.
+import asyncio
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app import ai
+from app.config import Settings, check_settings
+from app.db import tx
+from app.main import app, resume_ai_jobs
+
+BODY = ("Di Kampung Jelekong ada kisah tentang seorang penabuh kendang yang setiap malam Jumat "
+        "memainkan irama untuk menenangkan sawah. Warga percaya iramanya membuat padi tumbuh subur "
+        "dan hama menjauh, sehingga sampai kini kendang tua itu masih disimpan di balai kampung.")
+
+
+def auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+@pytest.fixture(scope="module")
+def tok(client):
+    r = client.post("/api/auth/register", json={"email": "keras@test.id", "password": "keras-rahasia",
+                                                 "display_name": "Uji Keras"})
+    cur = client.post("/api/auth/login", json={"email": "kurator@test.id", "password": "kurator-rahasia"}).json()
+    return {"u": auth(r.json()["access_token"]), "c": auth(cur["access_token"]), "cur_id": cur["user"]["id"]}
+
+
+def _ev(**kw):
+    return {"region_code": "32.17.01", "name": "Acara Uji", "start_date": "2027-01-10", "end_date": "2027-01-10",
+            "lat": -6.81, "lon": 107.61, "location_text": "Lembang", "setting": "outdoor", **kw}
+
+
+@pytest.mark.parametrize("secret,pw,ok", [
+    ("", "password-panjang", False),
+    ("dev-secret-ganti-di-env", "password-panjang", False),
+    ("ganti-dengan-openssl-rand-hex-32", "password-panjang", False),
+    ("x" * 32, "ganti-password-kurator", False),
+    ("x" * 32, "pendek", False),
+    ("x" * 32, "password-panjang", True),
+])
+def test_insecure_settings_refused(monkeypatch, secret, pw, ok):
+    monkeypatch.setenv("JWT_SECRET", secret)
+    monkeypatch.setenv("BOOTSTRAP_CURATOR_EMAIL", "k@x.id")
+    monkeypatch.setenv("BOOTSTRAP_CURATOR_PASSWORD", pw)
+    if ok:
+        check_settings(Settings())
+    else:
+        with pytest.raises(RuntimeError):
+            check_settings(Settings())
+
+
+@pytest.mark.parametrize("q", ['a"b', '"', '""', '"sangkuriang', 'kendang "tua'])
+def test_search_with_quotes_does_not_crash(client, q):
+    assert client.get("/api/stories", params={"q": q}).status_code == 200
+
+
+def test_search_still_finds_words(client):
+    assert client.get("/api/stories", params={"q": '"Sangkuriang"'}).json()["total"] >= 1
+
+
+def test_register_validation(client):
+    base = {"password": "password1", "display_name": "Abc"}
+    assert client.post("/api/auth/register", json={**base, "email": "aaaaa"}).status_code == 422
+    assert client.post("/api/auth/register", json={**base, "email": "z@x.id", "display_name": "   "}).status_code == 422
+    r = client.post("/api/auth/register", json={**base, "email": "  Besar@X.ID "})
+    assert r.status_code == 201 and r.json()["user"]["email"] == "besar@x.id"
+
+
+@pytest.mark.parametrize("field", ["title", "type", "body", "oral_knowledge", "sources", "region_code"])
+def test_submission_patch_null_is_422(client, tok, field):
+    sid = client.post("/api/submissions", headers=tok["u"], json={
+        "region_code": "32.73.09", "type": "legenda", "title": "Judul", "body": BODY, "oral_knowledge": True}).json()["id"]
+    assert client.patch(f"/api/submissions/{sid}", headers=tok["u"], json={field: None}).status_code == 422
+    # lat/lon memang boleh dikosongkan
+    assert client.patch(f"/api/submissions/{sid}", headers=tok["u"], json={"lat": None, "lon": None}).status_code == 200
+
+
+def test_event_url_scheme_and_patch_nulls(client, tok):
+    for bad in ("javascript:alert(document.domain)", "intent://x#Intent;end", "ftp://x"):
+        assert client.post("/api/events/submit", headers=tok["u"], json=_ev(source_url=bad)).status_code == 422
+    r = client.post("/api/events", headers=tok["c"], json=_ev(source_url="https://contoh.id/acara"))
+    assert r.status_code == 201
+    eid = r.json()["id"]
+    for field in ("name", "start_date", "setting", "lat"):
+        assert client.patch(f"/api/events/{eid}", headers=tok["c"], json={field: None}).status_code == 422
+    assert client.patch(f"/api/events/{eid}", headers=tok["c"], json={"source_url": "javascript:x"}).status_code == 422
+    assert client.patch(f"/api/events/{eid}", headers=tok["c"], json={"source_url": None}).json()["source_url"] is None
+    assert client.delete(f"/api/events/{eid}", headers=tok["c"]).status_code == 204
+    assert client.delete(f"/api/events/{eid}", headers=tok["c"]).status_code == 404
+
+
+def test_event_date_sanity(client, tok):
+    for kw in ({"start_date": "1900-01-01", "end_date": "1900-01-01"},
+               {"start_date": "2027-01-01", "end_date": "9999-12-31"},
+               {"start_date": "2027-01-01", "end_date": "2027-06-01", "recurrence": "annual"}):
+        assert client.post("/api/events/submit", headers=tok["u"], json=_ev(**kw)).status_code == 422
+
+
+def test_curator_cannot_change_own_role(client, tok):
+    r = client.post(f"/api/users/{tok['cur_id']}/role", params={"role": "contributor"}, headers=tok["c"])
+    assert r.status_code == 409
+    assert client.get("/api/me", headers=tok["c"]).json()["role"] == "curator"
+
+
+def test_health_hides_engine_error(client):
+    ai.last_engine_status.update(engine="local", at="x", error="ConnectError: http://100.1.2.3:8090/v1 refused")
+    last = client.get("/health").json()["ai"]["last"]
+    assert last == {"engine": "local", "at": "x", "ok": False}
+
+
+def test_read_counted_once_per_reader_per_day(client, tok):
+    sid = client.get("/api/stories?limit=1").json()["items"][0]["id"]
+    before = client.get(f"/api/stories/{sid}", headers=tok["u"]).json()["read_count_7d"]
+    for _ in range(3):
+        again = client.get(f"/api/stories/{sid}", headers=tok["u"]).json()["read_count_7d"]
+    assert again == before
+
+
+def test_get_db_commits_before_response():
+    # Dengan scope bawaan "request", FastAPI menjalankan commit di get_db SETELAH respons terkirim.
+    # TestClient menunggu seluruh siklus selesai sehingga tidak bisa melihat bedanya, jadi yang dicek
+    # di sini strukturnya: setiap pemakaian get_db di semua route harus scope="function".
+    from fastapi.routing import APIRoute
+
+    from app.db import get_db
+    from app.routers import account, archive, calendar, curation
+
+    def walk(dep, path):
+        for sub in dep.dependencies:
+            if sub.call is get_db:
+                yield path, sub.scope
+            yield from walk(sub, path)
+
+    routes = [r for m in (account, archive, calendar, curation) for r in m.router.routes if isinstance(r, APIRoute)]
+    found = [x for r in routes for x in walk(r.dependant, r.path)]
+    assert found, "tidak ada route yang memakai get_db?"
+    wrong = sorted({p for p, scope in found if scope != "function"})
+    assert not wrong, f"get_db tanpa scope='function' di: {wrong}"
+
+
+def test_linked_requires_existing_story_and_takedown(client, tok, monkeypatch):
+    sub = client.post("/api/submissions?submit=true", headers=tok["u"], json={
+        "region_code": "32.04.32", "type": "legenda", "title": "Kendang Penjaga Sawah Versi Lain",
+        "body": BODY, "oral_knowledge": True}).json()
+    with tx() as conn:  # paksa ada kandidat duplikat supaya duplicate_resolution wajib
+        conn.execute("UPDATE story_submissions SET ai_assist=? WHERE id=?",
+                     ('{"duplicate_candidates": [{"story_id": "x"}]}', sub["id"]))
+    dec = f"/api/review-queue/{sub['id']}/decision"
+    bad = {"decision": "published", "duplicate_resolution": {"kind": "linked", "story_id": "sty_tidak_ada"}}
+    assert client.post(dec, headers=tok["c"], json=bad).status_code == 422
+    linked = client.get("/api/stories?limit=1").json()["items"][0]["id"]
+    r = client.post(dec, headers=tok["c"], json={"decision": "published",
+                                                 "duplicate_resolution": {"kind": "linked", "story_id": linked}})
+    assert r.status_code == 200, r.text
+    story_id = r.json()["story_id"]
+
+    assert client.post(f"/api/stories/{story_id}/takedown", headers=tok["u"], json={"reason": "uji"}).status_code == 403
+    r = client.post(f"/api/stories/{story_id}/takedown", headers=tok["c"], json={"reason": "Memuat alamat rumah"})
+    assert r.status_code == 200
+    assert client.get(f"/api/stories/{story_id}").status_code == 404
+    mine = client.get(f"/api/submissions/{sub['id']}", headers=tok["u"]).json()
+    assert mine["status"] == "rejected" and "alamat rumah" in mine["review"]["reason"]
+    assert any(i["type"] == "StoryUnpublished" for i in client.get("/api/feed?limit=200").json()["items"])
+
+
+def test_stuck_ai_jobs_resume_after_restart(client, tok):
+    sub = client.post("/api/submissions?submit=true", headers=tok["u"], json={
+        "region_code": "32.73.09", "type": "tradisi", "title": "Kiriman Macet", "body": BODY,
+        "oral_knowledge": True}).json()
+    with tx() as conn:  # seolah server mati saat AI sedang berjalan
+        conn.execute("UPDATE story_submissions SET ai_status='running', ai_assist=NULL WHERE id=?", (sub["id"],))
+    asyncio.run(resume_ai_jobs())
+    got = client.get(f"/api/submissions/{sub['id']}", headers=tok["c"]).json()
+    assert got["ai_status"] in {"done", "failed"} and got["ai_assist"] is not None
+
+
+def test_ai_crash_marks_failed(client, tok, monkeypatch):
+    sub = client.post("/api/submissions", headers=tok["u"], json={
+        "region_code": "32.73.09", "type": "tradisi", "title": "AI Crash", "body": BODY, "oral_knowledge": True}).json()
+    with tx() as conn:
+        conn.execute("UPDATE story_submissions SET status='in_review', ai_status='queued' WHERE id=?", (sub["id"],))
+
+    def boom(*a, **k):
+        raise RuntimeError("db rusak")
+    monkeypatch.setattr(ai, "find_duplicates", boom)
+    asyncio.run(ai.run_assist(sub["id"]))
+    assert client.get(f"/api/submissions/{sub['id']}", headers=tok["c"]).json()["ai_status"] == "failed"

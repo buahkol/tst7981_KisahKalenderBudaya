@@ -50,14 +50,14 @@ def _user_from_header(authorization: str | None, conn):
     return dict(row)
 
 
-def current_user(authorization: str | None = Header(None), conn=Depends(get_db)) -> dict:
+def current_user(authorization: str | None = Header(None), conn=Depends(get_db, scope="function")) -> dict:
     user = _user_from_header(authorization, conn)
     if not user:
         raise HTTPException(401, "Perlu login (Authorization: Bearer <token>)")
     return user
 
 
-def optional_user(authorization: str | None = Header(None), conn=Depends(get_db)) -> dict | None:
+def optional_user(authorization: str | None = Header(None), conn=Depends(get_db, scope="function")) -> dict | None:
     return _user_from_header(authorization, conn)
 
 
