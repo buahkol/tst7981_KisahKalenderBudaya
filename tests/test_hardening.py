@@ -275,3 +275,38 @@ def test_event_image_url_https_only(client, tok):
     # Acara tanpa foto tetap punya kuncinya (null), supaya app cukup mengecek nilainya
     r = client.post("/api/events", headers=tok["c"], json=_ev())
     assert r.json()["image_url"] is None
+
+
+def test_concurrent_publish_creates_one_story(client, tok, monkeypatch):
+    """Dua kurator menerbitkan kiriman yang sama bersamaan: hanya satu yang berhasil.
+    Dulu keduanya lolos pengecekan status (dibaca sebelum ada yang menulis) dan terbit dua kisah."""
+    import threading
+    import time
+    from app.routers import curation
+
+    other = client.post("/api/auth/register", json={"email": "kurator2@contoh.id", "password": "katasandi-123",
+                                                     "display_name": "Kurator Dua"}).json()
+    client.post(f"/api/users/{other['user']['id']}/role", params={"role": "curator"}, headers=tok["c"])
+    k2 = {"Authorization": f"Bearer {other['access_token']}"}
+    sid = client.post("/api/submissions?submit=true", headers=tok["u"], json={
+        "region_code": "32.73.09", "type": "legenda", "title": "Balapan", "body": BODY,
+        "oral_knowledge": True}).json()["id"]
+
+    real = curation.curation_check
+
+    def slow_check(*a, **kw):  # perlebar jendela antara baca status dan tulis
+        real(*a, **kw)
+        time.sleep(0.3)
+    monkeypatch.setattr(curation, "curation_check", slow_check)
+
+    codes = []
+    def decide(h):
+        r = client.post(f"/api/review-queue/{sid}/decision", headers=h, json={"decision": "published"})
+        codes.append(r.status_code)
+    ts = [threading.Thread(target=decide, args=(h,)) for h in (tok["c"], k2)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(codes) == [200, 409]
+    assert client.get("/api/stories", params={"q": "Balapan"}).json()["total"] == 1

@@ -5,6 +5,8 @@ import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
+from fastapi import Request
+
 from .config import settings
 
 SCHEMA = """
@@ -117,13 +119,23 @@ def tx():
         conn.close()
 
 
-def get_db():
+READ_METHODS = {"GET", "HEAD", "OPTIONS"}
+
+
+def get_db(request: Request):
     """FastAPI dependency: satu koneksi per request, commit di akhir.
 
     Selalu dipakai sebagai Depends(get_db, scope="function"). Dengan scope bawaan ("request"),
     FastAPI baru menjalankan kode sesudah yield SETELAH respons terkirim: klien sudah menerima 201
-    padahal commit belum terjadi (dan bisa gagal), dan request berikutnya bisa membaca data lama."""
+    padahal commit belum terjadi (dan bisa gagal), dan request berikutnya bisa membaca data lama.
+
+    Request yang mengubah data langsung mengambil kunci tulis (BEGIN IMMEDIATE) sebelum membaca apa pun.
+    Tanpa ini, dua request bisa sama-sama membaca status lama lalu sama-sama menulis: dua kurator yang
+    menekan "Terbitkan" bersamaan menghasilkan dua kisah dari satu kiriman. SQLite memang hanya punya
+    satu penulis, jadi ini tidak mengurangi throughput; request GET tetap bebas membaca (WAL)."""
     with tx() as conn:
+        if request.method not in READ_METHODS:
+            conn.execute("BEGIN IMMEDIATE")
         yield conn
 
 
