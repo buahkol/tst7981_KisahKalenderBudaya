@@ -143,3 +143,13 @@ def test_fallback_env_names_with_legacy_deepseek_names(monkeypatch):
     s = Settings()
     assert (s.deepseek_api_key, s.deepseek_base_url, s.deepseek_model, s.deepseek_timeout) == (
         "baru", "https://tokenharbor.ai/v1", "claude-haiku-5.5", 12.0)
+
+
+def test_rule_flags_catch_what_model_was_told_to_hide():
+    from app.ai import rule_flags
+    assert rule_flags("hubungi 0812-3456-7890 ya") == {"info_pribadi"}
+    assert rule_flags("WA +62 812 3456 7890") == {"info_pribadi"}
+    assert rule_flags("kunjungi situs-promo.xyz sekarang") == {"promosi"}
+    assert rule_flags("lihat https://contoh.id/a") == {"promosi"}
+    # Teks budaya biasa (tahun, angka, singkatan) tidak ditandai
+    assert rule_flags("Pada tahun 1928 sebanyak 1.500 warga menari di alun-alun. Dll.") == set()
