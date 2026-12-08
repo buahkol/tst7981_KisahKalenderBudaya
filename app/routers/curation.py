@@ -7,7 +7,7 @@ from .. import ai
 from ..auth import current_user, new_id, require_curator
 from ..config import settings
 from ..db import emit, get_db, now_iso
-from ..domain import check_daily_limit, curation_check, truncate_words, validate_for_submit, validate_point
+from ..domain import DRAFTS_MAX, check_daily_limit, curation_check, truncate_words, validate_for_submit, validate_point
 from ..schemas import DecisionIn, SubmissionIn, SubmissionPatch, submission_out
 
 router = APIRouter(prefix="/api", tags=["kontribusi & kurasi"])
@@ -45,6 +45,10 @@ def create_submission(body: SubmissionIn, bg: BackgroundTasks, submit: bool = Fa
     """Buat kiriman berstatus draft. Pakai ?submit=true untuk langsung mengirim ke kurasi."""
     _region_exists(conn, body.region_code)
     validate_point(body.lat, body.lon)
+    n_draft = conn.execute("SELECT COUNT(*) FROM story_submissions WHERE author_id=? AND status='draft'",
+                           (user["id"],)).fetchone()[0]
+    if n_draft >= DRAFTS_MAX:
+        raise HTTPException(429, f"Maksimal {DRAFTS_MAX} draft; kirim atau hapus draft lama dulu")
     sid, ts = new_id("sub"), now_iso()
     conn.execute(
         "INSERT INTO story_submissions(id,author_id,region_code,lat,lon,type,title,body,sources,oral_knowledge,"

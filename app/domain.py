@@ -15,6 +15,7 @@ RECURRENCES = {"annual", "once"}
 BODY_MIN, BODY_MAX = 150, 3000
 SUMMARY_MAX_WORDS = 80
 SAVE_WEIGHT = 3
+DRAFTS_MAX = 20  # draft per pengguna; draft tidak kena batas kiriman harian, jadi tanpa ini disk STB bisa dibanjiri
 
 
 # ---------- Kontribusi ----------

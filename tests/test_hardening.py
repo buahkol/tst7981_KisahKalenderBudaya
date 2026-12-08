@@ -310,3 +310,19 @@ def test_concurrent_publish_creates_one_story(client, tok, monkeypatch):
         t.join()
     assert sorted(codes) == [200, 409]
     assert client.get("/api/stories", params={"q": "Balapan"}).json()["total"] == 1
+
+
+def test_submission_size_and_draft_caps(client, tok):
+    # Akun baru: tes lain sudah membuat draft dengan akun tok["u"]
+    fresh = client.post("/api/auth/register", json={"email": "draft@contoh.id", "password": "katasandi-123",
+                                                     "display_name": "Draft"}).json()["access_token"]
+    tok = {**tok, "u": {"Authorization": f"Bearer {fresh}"}}
+    base = {"region_code": "32.73.09", "type": "legenda", "title": "Draft", "body": "isi"}
+    many = [{"kind": "lainnya", "url_or_ref": "abc"}] * 11
+    assert client.post("/api/submissions", headers=tok["u"], json={**base, "sources": many}).status_code == 422
+    long_lic = [{"kind": "lainnya", "url_or_ref": "abc", "license": "L" * 101}]
+    assert client.post("/api/submissions", headers=tok["u"], json={**base, "sources": long_lic}).status_code == 422
+    from app.domain import DRAFTS_MAX
+    for _ in range(DRAFTS_MAX):
+        assert client.post("/api/submissions", headers=tok["u"], json=base).status_code == 201
+    assert client.post("/api/submissions", headers=tok["u"], json=base).status_code == 429

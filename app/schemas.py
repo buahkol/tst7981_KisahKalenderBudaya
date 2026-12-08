@@ -73,8 +73,8 @@ class LoginIn(BaseModel):
 class SourceIn(BaseModel):
     kind: Literal["wikipedia", "buku", "wawancara_warga", "artikel", "lainnya"]
     url_or_ref: str = Field(min_length=3, max_length=500)
-    license: str | None = None
-    retrieved_at: str | None = None
+    license: str | None = Field(None, max_length=100)
+    retrieved_at: str | None = Field(None, max_length=40)
 
 
 class SubmissionIn(BaseModel):
@@ -84,7 +84,8 @@ class SubmissionIn(BaseModel):
     body: str = Field(max_length=3000)
     lat: float | None = None
     lon: float | None = None
-    sources: list[SourceIn] = []
+    # Dibatasi supaya satu kiriman tidak bisa dipakai menimbun data (dulu tanpa batas)
+    sources: list[SourceIn] = Field([], max_length=10)
     oral_knowledge: bool = False
 
 
@@ -95,7 +96,7 @@ class SubmissionPatch(BaseModel):
     body: str | None = Field(None, max_length=3000)
     lat: float | None = None
     lon: float | None = None
-    sources: list[SourceIn] | None = None
+    sources: list[SourceIn] | None = Field(None, max_length=10)
     oral_knowledge: bool | None = None
 
     _not_null = model_validator(mode="before")(
