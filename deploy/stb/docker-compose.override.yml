@@ -1,0 +1,11 @@
+# Konfigurasi khusus STB. Pasang: cp deploy/stb/docker-compose.override.yml docker-compose.override.yml
+# (docker compose memuat file itu otomatis; file di root di-ignore git).
+# Butuh Docker Compose >= 2.24 untuk tag !override.
+services:
+  nginx:
+    ports: !override
+      - "80:80"                  # jaringan lokal / cloudflared http
+      - "127.0.0.1:1122:443"     # TLS khusus tunnel, tidak terbuka ke LAN
+    volumes:
+      - ./certs:/etc/nginx/certs:ro                         # cert.pem dan key.pem (chmod 600, jangan di-commit)
+      - ./deploy/stb/tls.conf:/etc/nginx/extra/tls.conf:ro
