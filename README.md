@@ -218,6 +218,20 @@ Perapian ejaan dijaga di `domain.tidy_rejection_reason`: hasil AI dibuang (`ai_a
 bila panjangnya berubah lebih dari 15% atau kemiripannya dengan teks asli di bawah 0,85, supaya AI tidak bisa
 menulis ulang atau membuang bagian kisah. Teks asli kontributor selalu disimpan.
 
+### TLS untuk tunnel dan backup otomatis (STB)
+
+Konfigurasi khusus STB tidak mengubah `docker-compose.yml`/`nginx.conf`; ia dipasang lewat file terpisah di `deploy/stb/`:
+
+```bash
+cp deploy/stb/docker-compose.override.yml docker-compose.override.yml   # di-ignore git; dimuat otomatis
+mkdir -p certs && chmod 700 certs   # taruh cert.pem dan key.pem (chmod 600), jangan di-commit
+docker compose up -d
+# backup harian 03:00, simpan 14 terakhir di ~/backups/kkb
+(crontab -l 2>/dev/null; echo "0 3 * * * $PWD/deploy/stb/backup.sh >> $HOME/backups/kkb/backup.log 2>&1") | crontab -
+```
+
+Port `1122` (TLS untuk Cloudflare Tunnel) hanya mendengarkan di `127.0.0.1`; port `80` terbuka untuk jaringan lokal.
+
 ### Operasional
 
 ```bash

@@ -3,3 +3,8 @@ data/
 __pycache__/
 *.pyc
 .pytest_cache/
+# rahasia dan data jangan masuk git
+certs/
+*.db
+.env.bak*
+docker-compose.override.yml
