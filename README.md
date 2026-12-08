@@ -80,7 +80,7 @@ app/
     curation.py      # konteks Kontribusi + Kurasi
     archive.py       # konteks Arsip Kisah (+ API untuk Jelajah Rute dan NusaJalur)
     calendar.py      # konteks Kalender Budaya, wilayah, feed
-  seed/              # 77 kode kecamatan Bandung Raya, 5 wilayah budaya, 20 kisah, 11 acara
+  seed/              # 77 kode kecamatan Bandung Raya, 5 wilayah budaya, 74 kisah (scripts/wiki_seed.py), 37 acara (26 contoh)
 tests/test_flow.py   # tes alur end-to-end
 nginx/nginx.conf     # gateway + rate limit
 docker-compose.yml
@@ -231,7 +231,7 @@ docker compose cp core:/srv/data/backup.db ./backup-$(date +%F).db   # backup
 
 - `app/seed/region_codes.json`: 77 kecamatan Kota Bandung (32.73), Kabupaten Bandung (32.04), dan Kabupaten Bandung Barat (32.17),
   diambil dari dataset [cahyadsn/wilayah](https://github.com/cahyadsn/wilayah) (Kepmendagri).
-- `app/seed/stories.json`: 20 kisah awal yang disusun dari artikel Wikipedia bahasa Indonesia (CC BY-SA 4.0, tautan ada di `sources`).
+- `app/seed/stories.json`: 74 kisah awal dari artikel Wikipedia bahasa Indonesia (CC BY-SA 4.0). 20 pertama disusun ulang manual; 54 sisanya (`id` berawalan `sty_w`) diambil dengan `python scripts/wiki_seed.py` lewat MediaWiki API, teksnya kutipan artikel dengan URL, nomor revisi, dan lisensi di `sources`. Koordinat dari artikel atau Wikidata (CC0).
   Teks ditulis ulang secara ringkas. Sebelum demo, kurator sebaiknya mencocokkan fakta dengan artikel aslinya.
-- `app/seed/events.json`: 11 acara. Tanggal dan perkiraan pengunjung adalah perkiraan awal yang perlu diperbarui kurator tiap tahun.
+- `app/seed/events.json`: 11 acara (`evt_seed*`) dengan tanggal dan perkiraan pengunjung awal yang perlu diperbarui kurator tiap tahun, ditambah 26 acara contoh fiktif (`evt_demo*`, 7–20 Desember 2026) untuk demo kalender. Acara contoh ditandai "Data contoh untuk demo, bukan jadwal resmi." di deskripsinya dan tidak punya `source_url`; kurator bisa menghapusnya lewat `DELETE /api/events/{id}`. Setiap id seed hanya dimuat sekali per database (tabel `seed_applied`), jadi kisah atau acara seed yang dihapus kurator tidak muncul lagi saat restart.
 - Seed hanya dimuat saat tabelnya kosong, jadi aman untuk restart.
