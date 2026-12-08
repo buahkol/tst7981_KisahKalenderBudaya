@@ -26,10 +26,13 @@ class Settings:
         self.llm_timeout = float(_env("LLM_TIMEOUT", "20"))
         # Isi 3.000 karakter + ringkasan + bungkus JSON butuh sekitar 900 token, beri ruang lebih
         self.llm_max_tokens = int(_env("LLM_MAX_TOKENS", "2500"))
-        self.deepseek_api_key = _env("DEEPSEEK_API_KEY")
-        self.deepseek_base_url = _env("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
-        self.deepseek_model = _env("DEEPSEEK_MODEL", "deepseek-chat")
-        self.deepseek_timeout = float(_env("DEEPSEEK_TIMEOUT", "30"))
+        # Mesin cadangan: API apa pun yang kompatibel dengan OpenAI Chat Completions (mis. TokenHarbor, DeepSeek).
+        # Nama FALLBACK_* didahulukan; DEEPSEEK_* tetap dibaca supaya .env lama tidak rusak.
+        # Nama atribut deepseek_* dipertahankan di kode (dan "deepseek" sebagai label mesin) agar tes dan app tidak berubah.
+        self.deepseek_api_key = _env("FALLBACK_API_KEY") or _env("DEEPSEEK_API_KEY")
+        self.deepseek_base_url = _env("FALLBACK_BASE_URL") or _env("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
+        self.deepseek_model = _env("FALLBACK_MODEL") or _env("DEEPSEEK_MODEL", "deepseek-chat")
+        self.deepseek_timeout = float(_env("FALLBACK_TIMEOUT") or _env("DEEPSEEK_TIMEOUT", "30"))
 
         self.seed_on_start = _env("SEED_ON_START", "1") == "1"
         # Contoh Sorotan untuk demo (app/seed/sorotan.json), sekali per acara. Set 0 untuk mematikan.

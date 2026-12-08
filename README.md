@@ -164,7 +164,7 @@ git clone https://github.com/<akun>/kisah-kalender-budaya.git
 cd kisah-kalender-budaya
 cp .env.example .env
 sed -i "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" .env
-nano .env                 # isi password kurator, LLM_BASE_URL, DEEPSEEK_API_KEY
+nano .env                 # isi password kurator, LLM_BASE_URL, FALLBACK_API_KEY
 docker compose up -d --build
 curl http://localhost:8080/health
 ```

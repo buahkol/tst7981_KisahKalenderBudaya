@@ -121,3 +121,25 @@ def test_truncated_answer_counts_as_failure(engines):
     engines(lambda req: _ok(_payload()[:50], finish="length"))
     res, engine = asyncio.run(ai.generate("Kendang", ORIGINAL))
     assert engine == "none" and res["tidied_body"] is None and res["summary"]
+
+
+def test_fallback_env_names_with_legacy_deepseek_names(monkeypatch):
+    from app.config import Settings
+
+    keys = ["FALLBACK_API_KEY", "FALLBACK_BASE_URL", "FALLBACK_MODEL", "FALLBACK_TIMEOUT",
+            "DEEPSEEK_API_KEY", "DEEPSEEK_BASE_URL", "DEEPSEEK_MODEL", "DEEPSEEK_TIMEOUT"]
+    for k in keys:
+        monkeypatch.delenv(k, raising=False)
+    # .env lama (DEEPSEEK_*) tetap jalan
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "lama")
+    monkeypatch.setenv("DEEPSEEK_MODEL", "model-lama")
+    s = Settings()
+    assert (s.deepseek_api_key, s.deepseek_model, s.deepseek_base_url) == ("lama", "model-lama", "https://api.deepseek.com/v1")
+    # FALLBACK_* menang bila keduanya ada
+    monkeypatch.setenv("FALLBACK_API_KEY", "baru")
+    monkeypatch.setenv("FALLBACK_BASE_URL", "https://tokenharbor.ai/v1")
+    monkeypatch.setenv("FALLBACK_MODEL", "claude-haiku-5.5")
+    monkeypatch.setenv("FALLBACK_TIMEOUT", "12")
+    s = Settings()
+    assert (s.deepseek_api_key, s.deepseek_base_url, s.deepseek_model, s.deepseek_timeout) == (
+        "baru", "https://tokenharbor.ai/v1", "claude-haiku-5.5", 12.0)
