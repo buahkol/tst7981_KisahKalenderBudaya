@@ -9,3 +9,4 @@ os.environ["BOOTSTRAP_CURATOR_PASSWORD"] = "kurator-rahasia"
 os.environ["LLM_BASE_URL"] = ""
 os.environ["LLM_API_KEY"] = ""
 os.environ["DEEPSEEK_API_KEY"] = ""
+os.environ["SEED_SOROTAN"] = "0"  # tes slot Sorotan butuh wilayah yang kosong; contoh Sorotan diuji terpisah

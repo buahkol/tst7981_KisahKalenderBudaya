@@ -130,7 +130,7 @@ def test_get_db_commits_before_response():
     from fastapi.routing import APIRoute
 
     from app.db import get_db
-    from app.routers import account, archive, calendar, curation
+    from app.routers import account, archive, calendar, curation, sorotan
 
     def walk(dep, path):
         for sub in dep.dependencies:
@@ -138,7 +138,7 @@ def test_get_db_commits_before_response():
                 yield path, sub.scope
             yield from walk(sub, path)
 
-    routes = [r for m in (account, archive, calendar, curation) for r in m.router.routes if isinstance(r, APIRoute)]
+    routes = [r for m in (account, archive, calendar, curation, sorotan) for r in m.router.routes if isinstance(r, APIRoute)]
     found = [x for r in routes for x in walk(r.dependant, r.path)]
     assert found, "tidak ada route yang memakai get_db?"
     wrong = sorted({p for p, scope in found if scope != "function"})

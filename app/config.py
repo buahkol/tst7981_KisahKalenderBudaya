@@ -32,7 +32,20 @@ class Settings:
         self.deepseek_timeout = float(_env("DEEPSEEK_TIMEOUT", "30"))
 
         self.seed_on_start = _env("SEED_ON_START", "1") == "1"
+        # Contoh Sorotan untuk demo (app/seed/sorotan.json), sekali per acara. Set 0 untuk mematikan.
+        self.seed_sorotan = _env("SEED_SOROTAN", "1") == "1"
         self.max_submissions_per_day = int(_env("MAX_SUBMISSIONS_PER_DAY", "5"))
+
+        # Sorotan (listing berbayar, transfer manual). Pemesanan baru dibuka kalau rekening diisi.
+        self.sorotan_price_per_week = int(_env("SOROTAN_PRICE_PER_WEEK", "99000"))
+        self.sorotan_bank = _env("SOROTAN_BANK")
+        self.sorotan_account_number = _env("SOROTAN_ACCOUNT_NUMBER")
+        self.sorotan_account_name = _env("SOROTAN_ACCOUNT_NAME")
+        self.sorotan_payment_hours = int(_env("SOROTAN_PAYMENT_HOURS", "24"))
+
+    @property
+    def sorotan_open(self) -> bool:
+        return bool(self.sorotan_bank and self.sorotan_account_number and self.sorotan_account_name)
 
 
 # Nilai contoh dari .env.example / versi lama. Siapa pun yang membaca repo tahu nilai ini.

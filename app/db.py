@@ -60,6 +60,18 @@ CREATE TABLE IF NOT EXISTS cultural_events (
   created_by TEXT, updated_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS ix_event_region ON cultural_events(region_code);
+-- Pesanan Sorotan oleh penyelenggara. Status: awaiting_payment -> awaiting_verification -> approved,
+-- atau rejected / cancelled / expired (tidak transfer dalam batas waktu).
+CREATE TABLE IF NOT EXISTS sorotan_orders (
+  id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES cultural_events(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id), weeks INTEGER NOT NULL,
+  price_per_week INTEGER NOT NULL, unique_code INTEGER NOT NULL, amount INTEGER NOT NULL,
+  status TEXT NOT NULL, sender_name TEXT, transfer_note TEXT, paid_at TEXT,
+  expires_at TEXT NOT NULL, decided_by TEXT, decided_at TEXT, decision_note TEXT, featured_until TEXT,
+  created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_sorotan_status ON sorotan_orders(status, updated_at);
+CREATE INDEX IF NOT EXISTS ix_sorotan_user ON sorotan_orders(user_id, created_at);
 CREATE TABLE IF NOT EXISTS ai_cache (
   key TEXT PRIMARY KEY, result TEXT NOT NULL, created_at TEXT NOT NULL
 );

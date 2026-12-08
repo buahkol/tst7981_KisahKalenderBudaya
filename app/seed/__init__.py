@@ -4,7 +4,8 @@ import logging
 from pathlib import Path
 
 from ..db import now_iso, tx
-from ..domain import truncate_words
+from ..config import settings
+from ..domain import FEATURE_MAX_PER_REGION, feature_until, truncate_words
 
 HERE = Path(__file__).parent
 SEED_AUTHOR = "Tim Kisah & Kalender Budaya (disusun dari Wikipedia)"
@@ -47,3 +48,25 @@ def load_seed() -> None:
                     ":expected_attendance,:recurrence,:source_url,:updated_at)", {**e, "updated_at": now_iso()},
                 )
             log.info("Seed acara dimuat")
+
+    if settings.seed_sorotan:
+        load_sorotan_demo()
+
+
+def load_sorotan_demo() -> None:
+    """Contoh Sorotan supaya bagian Sorotan di Beranda tidak kosong saat demo.
+
+    Hanya menyentuh acara yang terbit dan belum pernah disorot (featured_until NULL): setelah masa
+    tayangnya habis, featured_until tetap terisi tanggal lampau sehingga contoh ini tidak aktif lagi
+    setiap restart. Batas slot per wilayah tetap dihormati."""
+    from ..routers.calendar import sorotan_slots_taken  # impor di sini: routers bergantung pada modul lain
+
+    with tx() as conn:
+        for s in _load("sorotan.json"):
+            row = conn.execute("SELECT * FROM cultural_events WHERE id=? AND status='published' "
+                               "AND featured_until IS NULL", (s["event_id"],)).fetchone()
+            if not row or sorotan_slots_taken(conn, row) >= FEATURE_MAX_PER_REGION:
+                continue
+            conn.execute("UPDATE cultural_events SET featured_until=?, updated_at=? WHERE id=?",
+                         (feature_until(None, s["weeks"]), now_iso(), row["id"]))
+            log.info("Contoh Sorotan diaktifkan: %s", row["name"])

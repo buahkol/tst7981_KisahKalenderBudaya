@@ -161,20 +161,59 @@ def decide_event(event_id: str, body: EventDecisionIn, curator=Depends(require_c
 def feature_event(event_id: str, body: FeatureIn, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     """Jadikan Sorotan setelah pembayaran diterima (MVP: transfer manual, dicek kurator)."""
     row = _get_event(conn, event_id)
+    apply_feature(conn, row, body.weeks)
+    return event_out(_get_event(conn, event_id), owner_view=True)
+
+
+def sorotan_slots_taken(conn, row, exclude_order_id: str | None = None) -> int:
+    """Slot Sorotan terpakai di wilayah budaya acara ini: Sorotan yang aktif, ditambah pesanan Sorotan
+    yang belum selesai untuk acara yang belum disorot (slotnya ditahan selama penyelenggara membayar,
+    supaya tidak ada yang sudah transfer lalu ditolak karena slotnya diambil orang lain)."""
+    region = conn.execute("SELECT cultural_region_id FROM region_codes WHERE code=?",
+                          (row["region_code"],)).fetchone()[0]
+    events = conn.execute(
+        "SELECT e.id, e.featured_until FROM cultural_events e JOIN region_codes rc ON rc.code=e.region_code "
+        "WHERE rc.cultural_region_id=? AND e.status='published'", (region,)).fetchall()
+    featured = {e["id"] for e in events if is_featured(e["featured_until"])}
+    held = conn.execute(
+        "SELECT DISTINCT o.event_id FROM sorotan_orders o JOIN cultural_events e ON e.id=o.event_id "
+        "JOIN region_codes rc ON rc.code=e.region_code WHERE rc.cultural_region_id=? "
+        "AND o.status IN ('awaiting_payment','awaiting_verification') AND o.id IS NOT ?",
+        (region, exclude_order_id)).fetchall()
+    return len(featured | {h[0] for h in held})
+
+
+def check_sorotan_slot(conn, row, exclude_order_id: str | None = None) -> None:
+    """Memperpanjang Sorotan yang masih aktif selalu boleh; Sorotan baru butuh slot kosong."""
+    if is_featured(row["featured_until"]):
+        return
+    if sorotan_slots_taken(conn, row, exclude_order_id) >= FEATURE_MAX_PER_REGION:
+        raise HTTPException(409, f"Slot Sorotan wilayah ini penuh (maks. {FEATURE_MAX_PER_REGION})")
+
+
+def apply_feature(conn, row, weeks: int, exclude_order_id: str | None = None) -> str:
     if row["status"] != "published":
         raise HTTPException(409, "Hanya acara yang sudah terbit yang bisa dijadikan Sorotan")
-    if not is_featured(row["featured_until"]):
-        region = conn.execute("SELECT cultural_region_id FROM region_codes WHERE code=?",
-                              (row["region_code"],)).fetchone()[0]
-        active = conn.execute(
-            "SELECT e.featured_until FROM cultural_events e JOIN region_codes rc ON rc.code=e.region_code "
-            "WHERE rc.cultural_region_id=? AND e.status='published' AND e.featured_until IS NOT NULL",
-            (region,)).fetchall()
-        if sum(is_featured(a[0]) for a in active) >= FEATURE_MAX_PER_REGION:
-            raise HTTPException(409, f"Slot Sorotan wilayah ini penuh (maks. {FEATURE_MAX_PER_REGION})")
-    until = feature_until(row["featured_until"], body.weeks)
-    conn.execute("UPDATE cultural_events SET featured_until=?, updated_at=? WHERE id=?", (until, now_iso(), event_id))
-    return event_out(_get_event(conn, event_id), owner_view=True)
+    check_sorotan_slot(conn, row, exclude_order_id)
+    until = feature_until(row["featured_until"], weeks)
+    conn.execute("UPDATE cultural_events SET featured_until=?, updated_at=? WHERE id=?", (until, now_iso(), row["id"]))
+    return until
+
+
+@router.get("/events/featured", tags=["listing acara"])
+def featured_events(limit: int = Query(10, ge=1, le=30), conn=Depends(get_db, scope="function")):
+    """Acara Sorotan yang sedang aktif, untuk Beranda app. Tiap acara muncul sekali dengan kemunculan
+    terdekat dalam 90 hari ke depan; acara yang sudah lewat tidak ditampilkan walau Sorotannya masih jalan."""
+    today = date.today()
+    rows = conn.execute("SELECT * FROM cultural_events WHERE status='published' AND featured_until>=?",
+                        (today.isoformat(),)).fetchall()
+    items = []
+    for r in rows:
+        occ = next(iter(occurrences(dict(r), today, today + timedelta(days=90))), None)
+        if occ:
+            items.append(event_out(r, occ))
+    items.sort(key=lambda x: x["start_date"])
+    return {"items": items[:limit]}
 
 
 @router.get("/events/{event_id}")

@@ -5,7 +5,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from .domain import is_featured
+from .domain import SOROTAN_MAX_WEEKS, is_featured
 
 StoryType = Literal["legenda", "sejarah", "tradisi", "kuliner"]
 
@@ -159,6 +159,22 @@ class EventDecisionIn(BaseModel):
 
 class FeatureIn(BaseModel):
     weeks: int = Field(1, ge=1, le=12)
+
+
+class SorotanOrderIn(BaseModel):
+    weeks: int = Field(1, ge=1, le=SOROTAN_MAX_WEEKS)
+
+
+class TransferIn(BaseModel):
+    sender_name: str = Field(min_length=2, max_length=100)  # nama pemilik rekening pengirim
+    note: str | None = Field(None, max_length=300)
+
+    _strip = field_validator("sender_name", "note", mode="before")(classmethod(lambda cls, v: v.strip() if isinstance(v, str) else v))
+
+
+class SorotanDecisionIn(BaseModel):
+    decision: Literal["approved", "rejected"]
+    reason: str | None = Field(None, max_length=500)
 
 
 def _loc(r):
