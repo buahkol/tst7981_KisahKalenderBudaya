@@ -103,6 +103,7 @@ docker-compose.yml
 | Kurator | `POST/PATCH/DELETE /api/events` | JWT kurator |
 | Penyelenggara | `POST /api/events/submit`, `GET /api/events/mine` | JWT |
 | Kurator | `GET /api/event-queue`, `POST /api/event-queue/{id}/decision`, `POST /api/events/{id}/feature` | JWT kurator |
+| Sorotan | `GET /api/sorotan/info`, `GET /api/events/featured` (publik); `POST /api/events/{id}/sorotan-orders`, `POST /api/sorotan-orders/{id}/paid` (penyelenggara); `GET /api/sorotan-queue`, `POST /api/sorotan-queue/{id}/decision` (kurator) | lihat docs/API.md §6.5 |
 | Semua | `GET /api/regions`, `GET /api/regions/codes?q=`, `GET /api/feed?since=` | publik |
 
 Aturan domain yang ditegakkan: isi 150–3.000 karakter, minimal satu sumber atau `oral_knowledge=true`, batas 5 kiriman per 24 jam,
@@ -111,7 +112,10 @@ kontributor tidak bisa menerbitkan kirimannya sendiri, alasan wajib saat tolak a
 label warga lokal jika wilayah budaya kisah sama dengan wilayah budaya asal kontributor.
 Acara yang diajukan pengguna masuk `in_review` dan baru tampil setelah disetujui kurator (kurator boleh
 mengoreksi `expected_attendance`). Sorotan (listing berbayar, transfer manual) maksimal 3 per wilayah budaya dan
-hanya menambah `featured: true`, tanpa mengubah urutan `/api/events`.
+hanya menambah `featured: true`, tanpa mengubah urutan `/api/events`. Penyelenggara memesan Sorotan sendiri:
+server memberi nominal + kode unik 3 digit, penyelenggara transfer lalu konfirmasi, kurator mencocokkan mutasi
+dan mengaktifkan. Pesanan yang berjalan menahan slot wilayah; yang tidak dibayar dalam 24 jam kedaluwarsa.
+Rekening tujuan diisi lewat `SOROTAN_*` di `.env`; selama kosong pemesanan belum dibuka.
 Acara `annual` diproyeksikan ke tahun yang diminta dengan `date_confirmed: false` sampai kurator memperbarui tanggalnya.
 
 ## Jalankan di laptop (development)

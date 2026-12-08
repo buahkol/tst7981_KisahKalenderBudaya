@@ -115,6 +115,16 @@ Common codes: `400` bad request, `401` missing/invalid token, `403` not owner / 
 | 33 | POST | `/api/event-queue/{event_id}/decision` | curator | publish / reject a proposed event |
 | 34 | POST | `/api/events/{event_id}/feature` | curator | mark a published event as Sorotan (paid highlight) |
 | 35 | POST | `/api/stories/{story_id}/takedown` | curator | unpublish a story (emits `StoryUnpublished`) |
+| 36 | GET | `/api/events/featured` | public | active Sorotan events (app home screen) |
+| 37 | GET | `/api/sorotan/info` | public | Sorotan price, max weeks, bank account (`open: false` until configured) |
+| 38 | GET | `/api/events/{event_id}/sorotan` | user (organizer) / curator | Sorotan status of one event: active period, slot, running order |
+| 39 | POST | `/api/events/{event_id}/sorotan-orders` | user (organizer) | order Sorotan for an own published event |
+| 40 | GET | `/api/me/sorotan-orders` | user | own Sorotan orders |
+| 41 | GET | `/api/sorotan-orders/{order_id}` | user (owner) / curator | read one order |
+| 42 | POST | `/api/sorotan-orders/{order_id}/paid` | user (owner) | confirm the transfer was sent |
+| 43 | POST | `/api/sorotan-orders/{order_id}/cancel` | user (owner) | cancel before confirming the transfer |
+| 44 | GET | `/api/sorotan-queue` | curator | orders awaiting payment verification |
+| 45 | POST | `/api/sorotan-queue/{order_id}/decision` | curator | approve (activates Sorotan) / reject an order |
 
 ---
 
@@ -485,6 +495,40 @@ Any logged-in user (e.g. an event organizer) can propose an event; a curator rev
 - `POST /api/events/{id}/feature` (curator) — body `{ weeks: 1..12 }`, after the organizer's payment is
   confirmed (MVP: manual transfer). Sets `featured_until`; an active highlight is extended from its end.
   At most **3** active Sorotan per cultural region (`409` when full); only `published` events (`409` otherwise).
+  Curators use this directly; organizers go through the order flow below.
+
+#### Sorotan orders (organizer pays, curator verifies)
+
+No payment gateway: the organizer transfers to the team account and a curator matches it against the
+bank statement. Configure `SOROTAN_BANK`, `SOROTAN_ACCOUNT_NUMBER`, `SOROTAN_ACCOUNT_NAME` (and optionally
+`SOROTAN_PRICE_PER_WEEK`, default 99000; `SOROTAN_PAYMENT_HOURS`, default 24). Until all three account
+fields are set, `GET /api/sorotan/info` returns `open: false` and new orders get `409`.
+
+Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, or `rejected` / `cancelled` /
+`expired`.
+
+- `POST /api/events/{id}/sorotan-orders` — body `{ weeks: 1..4 }`. Only the event's proposer, only for a
+  `published` event (`409`); others get `403`. One running order per event (`409`), at most 3 running
+  orders per user (`429`). The response carries `amount = price_per_week × weeks + unique_code`
+  (`unique_code` 1–999, unique among running orders) and `payment: { bank, account_number, account_name }`;
+  the organizer must transfer that exact amount before `expires_at`.
+- A running order **holds a regional slot**: active Sorotan plus running orders for non-featured events
+  count toward the 3-per-region limit, so a paid order is not refused because someone else took the slot.
+  Extending an active Sorotan always fits. Unpaid orders expire after `SOROTAN_PAYMENT_HOURS` and release it.
+- `POST /api/sorotan-orders/{id}/paid` — body `{ sender_name (2..100), note? (≤300) }`, owner only, only
+  while `awaiting_payment`. Cancelling is only possible before this step.
+- `GET /api/sorotan-queue?status=awaiting_verification|awaiting_payment` (curator) — orders with event and
+  orderer details (`user_display`, `user_email`, `event_status`).
+- `POST /api/sorotan-queue/{id}/decision` (curator) — body `{ decision: "approved"|"rejected", reason? }`.
+  `reason` is required when rejecting. Approving applies `weeks` exactly like `/feature` (extends an active
+  Sorotan from its end) and stores the resulting `featured_until` on the order; the event must be
+  `published` (`409`, e.g. while an organizer edit is being re-reviewed). A curator cannot decide an order
+  they placed (`403`).
+- `GET /api/events/featured?limit=10` (public) — published events whose Sorotan is active, one entry per
+  event with its nearest occurrence in the next 90 days, sorted by date. `GET /api/events` stays neutral:
+  Sorotan only sets `featured: true` there and never changes its ordering.
+- Demo data: with `SEED_SOROTAN=1` (default) the server features the events in `app/seed/sorotan.json`
+  (Imlek and Cap Go Meh, 4 weeks) at start, once per event and only if it was never featured and a slot is free.
 
 ---
 
