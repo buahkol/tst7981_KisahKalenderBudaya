@@ -326,3 +326,18 @@ def test_submission_size_and_draft_caps(client, tok):
     for _ in range(DRAFTS_MAX):
         assert client.post("/api/submissions", headers=tok["u"], json=base).status_code == 201
     assert client.post("/api/submissions", headers=tok["u"], json=base).status_code == 429
+
+
+def test_login_throttled_per_account(client):
+    from app.routers import account
+    account._login_fails.clear()
+    client.post("/api/auth/register", json={"email": "tebak@contoh.id", "password": "katasandi-benar-1",
+                                            "display_name": "Tebak"})
+    for _ in range(account.LOGIN_FAIL_MAX):
+        assert client.post("/api/auth/login", json={"email": "tebak@contoh.id", "password": "salah-salah"}).status_code == 401
+    # Setelah batas, kata sandi yang benar pun ditolak sementara (penebak tidak bisa tahu kapan tebakannya benar)
+    assert client.post("/api/auth/login", json={"email": "tebak@contoh.id", "password": "katasandi-benar-1"}).status_code == 429
+    # Akun lain tidak terpengaruh
+    assert client.post("/api/auth/login", json={"email": "lain@contoh.id", "password": "x"}).status_code == 401
+    account._login_fails.clear()
+    assert client.post("/api/auth/login", json={"email": "tebak@contoh.id", "password": "katasandi-benar-1"}).status_code == 200

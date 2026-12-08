@@ -1,4 +1,7 @@
 """Autentikasi, profil, dan koleksi simpanan pembaca."""
+import threading
+import time
+
 from fastapi import APIRouter, Depends, HTTPException
 
 from ..auth import current_user, hash_password, make_token, new_id, require_curator, verify_password
@@ -31,11 +34,41 @@ def register(body: RegisterIn, conn=Depends(get_db, scope="function")):
             "user": _user_out(dict(conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()))}
 
 
+# Batas percobaan login gagal per email. nginx sudah membatasi per IP, tapi penebak kata sandi
+# yang memakai banyak IP (atau banyak orang di balik satu IP kampus) tetap bisa mencoba terus
+# pada satu akun. Disimpan di memori: cukup untuk 1 worker, dan hilang saat restart.
+LOGIN_FAIL_MAX = 10
+LOGIN_FAIL_WINDOW = 15 * 60
+_login_fails: dict[str, list[float]] = {}
+_login_lock = threading.Lock()
+
+
+def _recent_fails(email: str, now: float) -> list[float]:
+    fails = [t for t in _login_fails.get(email, []) if now - t < LOGIN_FAIL_WINDOW]
+    if fails:
+        _login_fails[email] = fails
+    else:
+        _login_fails.pop(email, None)
+    return fails
+
+
 @router.post("/auth/login")
 def login(body: LoginIn, conn=Depends(get_db, scope="function")):
-    row = conn.execute("SELECT * FROM users WHERE email=?", (body.email.lower().strip(),)).fetchone()
+    email = body.email.lower().strip()
+    now = time.monotonic()
+    with _login_lock:
+        if len(_recent_fails(email, now)) >= LOGIN_FAIL_MAX:
+            raise HTTPException(429, "Terlalu banyak percobaan masuk untuk akun ini. Coba lagi 15 menit lagi.")
+    row = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
     if not row or not verify_password(body.password, row["password_hash"]):
+        with _login_lock:
+            _login_fails.setdefault(email, []).append(now)
+            if len(_login_fails) > 10000:  # jangan sampai memori habis oleh email acak
+                for k in list(_login_fails)[:5000]:
+                    _login_fails.pop(k, None)
         raise HTTPException(401, "Email atau kata sandi salah")
+    with _login_lock:
+        _login_fails.pop(email, None)
     return {"access_token": make_token(row["id"], row["role"]), "token_type": "bearer", "user": _user_out(dict(row))}
 
 
