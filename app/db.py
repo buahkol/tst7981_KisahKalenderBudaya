@@ -136,6 +136,8 @@ MIGRATIONS = {
         ("review_note", "TEXT"),
         # Sorotan (listing berbayar): aktif selama featured_until >= hari ini.
         ("featured_until", "TEXT"),
+        # Foto acara (URL https, opsional): latar kartu Sorotan dan sampul Detail Acara.
+        ("image_url", "TEXT"),
     ],
 }
 

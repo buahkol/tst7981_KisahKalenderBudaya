@@ -25,6 +25,14 @@ def _http_url(v: str | None) -> str | None:
     return v
 
 
+def _https_url(v: str | None) -> str | None:
+    """Foto acara dimuat langsung oleh app: wajib https (HTTP polos diblokir Android/iOS)."""
+    v = _http_url(v)
+    if v is not None and not v.lower().startswith("https://"):
+        raise ValueError("foto harus berupa link https://")
+    return v
+
+
 def _reject_nulls(data, fields: set[str]):
     """Di PATCH, field yang dikirim eksplisit null untuk kolom NOT NULL dulu memicu HTTP 500."""
     if isinstance(data, dict):
@@ -125,8 +133,10 @@ class EventIn(BaseModel):
     expected_attendance: int = Field(0, ge=0)
     recurrence: Literal["annual", "once"] = "once"
     source_url: str | None = Field(None, max_length=500)
+    image_url: str | None = Field(None, max_length=500)
 
     _url = field_validator("source_url")(classmethod(lambda cls, v: _http_url(v)))
+    _img = field_validator("image_url")(classmethod(lambda cls, v: _https_url(v)))
 
 
 class EventPatch(BaseModel):
@@ -142,8 +152,10 @@ class EventPatch(BaseModel):
     expected_attendance: int | None = Field(None, ge=0)
     recurrence: Literal["annual", "once"] | None = None
     source_url: str | None = Field(None, max_length=500)
+    image_url: str | None = Field(None, max_length=500)
 
     _url = field_validator("source_url")(classmethod(lambda cls, v: _http_url(v)))
+    _img = field_validator("image_url")(classmethod(lambda cls, v: _https_url(v)))
     _not_null = model_validator(mode="before")(
         classmethod(lambda cls, d: _reject_nulls(d, {"region_code", "name", "start_date", "end_date", "lat", "lon",
                                                      "location_text", "setting", "expected_attendance",
@@ -214,7 +226,8 @@ def event_out(r, occ=None, owner_view: bool = False) -> dict:
         "description": r["description"], "start_date": r["start_date"], "end_date": r["end_date"],
         "location": {"lat": r["lat"], "lon": r["lon"]}, "location_text": r["location_text"],
         "setting": r["setting"], "expected_attendance": r["expected_attendance"],
-        "recurrence": r["recurrence"], "source_url": r["source_url"], "updated_at": r["updated_at"],
+        "recurrence": r["recurrence"], "source_url": r["source_url"], "image_url": r["image_url"],
+        "updated_at": r["updated_at"],
         "featured": is_featured(r["featured_until"]),
     }
     if owner_view:

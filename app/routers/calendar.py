@@ -95,9 +95,9 @@ def _insert_event(conn, ev: dict, user: dict, status: str) -> str:
     eid = new_id("evt")
     conn.execute(
         "INSERT INTO cultural_events(id,region_code,name,description,start_date,end_date,lat,lon,location_text,"
-        "setting,expected_attendance,recurrence,source_url,created_by,updated_at,status) "
+        "setting,expected_attendance,recurrence,source_url,image_url,created_by,updated_at,status) "
         "VALUES (:id,:region_code,:name,:description,:start_date,:end_date,:lat,:lon,:location_text,:setting,"
-        ":expected_attendance,:recurrence,:source_url,:created_by,:updated_at,:status)",
+        ":expected_attendance,:recurrence,:source_url,:image_url,:created_by,:updated_at,:status)",
         {**ev, "id": eid, "created_by": user["id"], "updated_at": now_iso(), "status": status},
     )
     return eid

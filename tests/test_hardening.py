@@ -259,3 +259,19 @@ def test_legacy_db_backfill_keeps_old_deletions_and_adds_new_seeds(client):
     assert client.get("/api/stories/sty_seed02").status_code == 404
     assert client.get("/api/events/evt_seed02").status_code == 404
     assert client.get("/api/events/evt_demo02").status_code == 200  # seed baru: dimuat
+
+
+def test_event_image_url_https_only(client, tok):
+    # Foto dimuat langsung oleh app: hanya https; http polos, javascript:, dll. ditolak
+    for bad in ("http://contoh.id/foto.jpg", "javascript:alert(1)", "data:image/png;base64,xx"):
+        assert client.post("/api/events/submit", headers=tok["u"], json=_ev(image_url=bad)).status_code == 422
+    r = client.post("/api/events", headers=tok["c"], json=_ev(image_url="https://contoh.id/foto.jpg"))
+    assert r.status_code == 201 and r.json()["image_url"] == "https://contoh.id/foto.jpg"
+    eid = r.json()["id"]
+    assert client.get(f"/api/events/{eid}").json()["image_url"] == "https://contoh.id/foto.jpg"
+    assert client.patch(f"/api/events/{eid}", headers=tok["c"], json={"image_url": "http://x.id/a.jpg"}).status_code == 422
+    # Dikosongkan: kartu kembali ke warna polos
+    assert client.patch(f"/api/events/{eid}", headers=tok["c"], json={"image_url": ""}).json()["image_url"] is None
+    # Acara tanpa foto tetap punya kuncinya (null), supaya app cukup mengecek nilainya
+    r = client.post("/api/events", headers=tok["c"], json=_ev())
+    assert r.json()["image_url"] is None
