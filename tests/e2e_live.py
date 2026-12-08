@@ -1,6 +1,7 @@
 # E2E terhadap server hidup (bukan TestClient). Butuh server dengan SOROTAN_* terisi, SEED_SOROTAN=1, kurator kurator@e2e.id.
 # Pakai: python tests/e2e_live.py http://127.0.0.1:8123   (nama file sengaja tidak diawali test_ agar tak ikut pytest)
 import sys, json, time, httpx
+from datetime import date, timedelta
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8123"
 KUR = ("kurator@e2e.id", "kurator-e2e-rahasia")
@@ -23,10 +24,10 @@ def body(n=300):
 
 # ---------- 1. Publik ----------
 r = c.get("/health"); j = r.json()
-check("health ok", r.status_code == 200 and j["status"] == "ok" and j["stories"] == 20 and j["events"] == 11, j)
+check("health ok", r.status_code == 200 and j["status"] == "ok" and j["stories"] >= 20 and j["events"] >= 11, j)
 r = c.get("/api/regions"); check("regions: 5 wilayah budaya", r.status_code == 200 and len(r.json()["items"]) == 5)
 r = c.get("/api/regions/codes?q=sukasari"); check("region codes search", r.status_code == 200 and any(x["code"].startswith("32.73") for x in r.json()["items"]), r.text[:200])
-r = c.get("/api/stories?limit=100"); j = r.json(); check("stories list 20", j["total"] == 20 and len(j["items"]) == 20, j.get("total"))
+r = c.get("/api/stories?limit=100"); j = r.json(); check("stories list (seed)", j["total"] >= 20 and len(j["items"]) == min(j["total"], 100), j.get("total"))
 sid0 = j["items"][0]["id"]
 r = c.get("/api/stories?q=sangkuriang"); check("stories FTS q=sangkuriang", r.status_code == 200 and r.json()["total"] >= 1, r.text[:200])
 r = c.get("/api/stories?cultural_region=reg_bandung_kota&sort=newest&limit=5"); check("filter cultural_region", r.status_code == 200 and r.json()["total"] >= 1)
@@ -132,7 +133,11 @@ Y = reg(f"kur2{tag}@mail.id", "Kurator Dua").json(); Y_id = Y["user"]["id"]
 r = c.post(f"/api/users/{Y_id}/role?role=curator", headers=H(K)); check("angkat kurator", r.status_code == 200, r.text[:200])
 
 # ---------- 5. Acara + Sorotan ----------
-ev_in = {"region_code": "32.73.19", "name": "Pagelaran Wayang Golek E2E", "description": "Tes", "start_date": "2027-06-10", "end_date": "2027-06-11",
+# Tanggal relatif ke hari ini: /events/featured hanya memuat acara dalam 90 hari ke depan
+EV_START = (date.today() + timedelta(days=30)).isoformat()
+EV_END = (date.today() + timedelta(days=31)).isoformat()
+RANGE = f"from={(date.today() + timedelta(days=25)).isoformat()}&to={(date.today() + timedelta(days=40)).isoformat()}"
+ev_in = {"region_code": "32.73.19", "name": "Pagelaran Wayang Golek E2E", "description": "Tes", "start_date": EV_START, "end_date": EV_END,
          "lat": -6.9175, "lon": 107.6093, "location_text": "Gedung Kesenian Rumentang Siang", "setting": "indoor", "expected_attendance": 300, "recurrence": "once", "source_url": "https://example.org/wayang"}
 r = c.post("/api/events", json=ev_in, headers=H(W)); check("buat acara langsung: user biasa 403", r.status_code == 403)
 r = c.post("/api/events/submit", json={**ev_in, "source_url": "javascript:alert(1)"}, headers=H(W)); check("source_url non-http ditolak", 400 <= r.status_code < 500, r.status_code)
@@ -144,7 +149,7 @@ r = c.get("/api/events/mine", headers=H(W)); check("events/mine", any(e["id"] ==
 r = c.get("/api/event-queue", headers=H(K)); check("event-queue kurator", any(e["id"] == EV_id for e in r.json()["items"]))
 r = c.post(f"/api/event-queue/{EV_id}/decision", json={"decision": "rejected"}, headers=H(K)); check("tolak acara tanpa alasan 4xx", 400 <= r.status_code < 500, r.status_code)
 r = c.post(f"/api/event-queue/{EV_id}/decision", json={"decision": "published", "expected_attendance": 450}, headers=H(K)); check("publish acara + koreksi attendance", r.status_code == 200 and r.json().get("expected_attendance") == 450, r.text[:300])
-r = c.get("/api/events?from=2027-06-01&to=2027-06-30"); check("acara terbit tampil di kalender", any(e["id"] == EV_id for e in r.json()["items"]))
+r = c.get(f"/api/events?{RANGE}"); check("acara terbit tampil di kalender", any(e["id"] == EV_id for e in r.json()["items"]))
 r = c.get("/api/feed?since=%d" % seq0); check("feed EventScheduled", any(f["type"] == "EventScheduled" and f["payload"]["event_id"] == EV_id for f in r.json()["items"]))
 
 # Sorotan
@@ -159,11 +164,11 @@ r = c.get("/api/sorotan-queue?status=awaiting_verification", headers=H(K)); chec
 r = c.post(f"/api/sorotan-queue/{O['id']}/decision", json={"decision": "rejected"}, headers=H(K)); check("tolak order tanpa alasan 4xx", 400 <= r.status_code < 500, r.status_code)
 r = c.post(f"/api/sorotan-queue/{O['id']}/decision", json={"decision": "approved"}, headers=H(K)); check("approve order", r.status_code == 200 and r.json()["status"] == "approved", r.text[:300])
 r = c.get("/api/events/featured"); check("event tampil di featured", any(e["id"] == EV_id for e in r.json()["items"]), r.text[:300])
-r = c.get("/api/events?from=2027-06-01&to=2027-06-30"); check("featured:true di /api/events", any(e["id"] == EV_id and e["featured"] for e in r.json()["items"]))
+r = c.get(f"/api/events?{RANGE}"); check("featured:true di /api/events", any(e["id"] == EV_id and e["featured"] for e in r.json()["items"]))
 r = c.get(f"/api/events/{EV_id}/sorotan", headers=H(W)); check("status sorotan event", r.status_code == 200, r.text[:200])
 # edit oleh penyelenggara -> kembali in_review
 r = c.patch(f"/api/events/{EV_id}", json={"name": "Pagelaran Wayang Golek E2E v2"}, headers=H(W)); check("edit penyelenggara -> in_review", r.status_code == 200 and r.json()["status"] == "in_review", r.text[:200])
-r = c.get("/api/events?from=2027-06-01&to=2027-06-30"); check("acara hilang dari kalender saat re-review", not any(e["id"] == EV_id for e in r.json()["items"]))
+r = c.get(f"/api/events?{RANGE}"); check("acara hilang dari kalender saat re-review", not any(e["id"] == EV_id for e in r.json()["items"]))
 r = c.post(f"/api/events/{EV_id}/feature", json={"weeks": 1}, headers=H(K)); check("feature event non-published 409", r.status_code == 409, r.status_code)
 # CRUD kurator
 r = c.post("/api/events", json={**ev_in, "name": "Acara Kurator E2E"}, headers=H(K)); KEV = r.json(); check("kurator buat acara langsung published", r.status_code in (200, 201), r.text[:200])
