@@ -114,7 +114,7 @@ async def _angka_kebesaran(request: Request, exc: OverflowError):
 def health():
     with tx() as conn:
         n_story = conn.execute("SELECT COUNT(*) FROM stories").fetchone()[0]
-        n_event = conn.execute("SELECT COUNT(*) FROM cultural_events").fetchone()[0]
+        n_event = conn.execute("SELECT COUNT(*) FROM cultural_events WHERE status!='deleted'").fetchone()[0]
     return {
         "status": "ok", "service": "kisah-kalender-budaya", "stories": n_story, "events": n_event,
         "ai": {"local_configured": bool(settings.llm_base_url),

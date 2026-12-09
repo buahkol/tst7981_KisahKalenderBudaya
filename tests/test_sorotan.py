@@ -38,8 +38,8 @@ def tok(client):
             "c": auth(cur["access_token"])}
 
 
-def _published(client, tok, name, region="32.04.05", who="eo"):
-    start = (date.today() + timedelta(days=10)).isoformat()
+def _published(client, tok, name, region="32.04.05", who="eo", days=10):
+    start = (date.today() + timedelta(days=days)).isoformat()
     ev = client.post("/api/events/submit", headers=tok[who], json={
         "region_code": region, "name": name, "start_date": start, "end_date": start,
         "lat": -7.0, "lon": 107.6, "location_text": "Balai Desa", "setting": "outdoor"}).json()
@@ -60,7 +60,8 @@ def test_full_flow(client, tok):
     info = client.get("/api/sorotan/info").json()
     assert info["open"] and info["payment"]["account_number"] == "1234567890" and info["max_weeks"] == 4
 
-    eid = _published(client, tok, "Festival Sorotan")
+    # Acara 60 hari lagi: cukup jauh untuk Sorotan 2 minggu lalu diperpanjang
+    eid = _published(client, tok, "Festival Sorotan", days=60)
     # orang lain tidak bisa memesan, durasi dibatasi
     assert client.post(f"/api/events/{eid}/sorotan-orders", headers=tok["lain"], json={"weeks": 1}).status_code == 403
     assert client.post(f"/api/events/{eid}/sorotan-orders", headers=tok["eo"], json={"weeks": 5}).status_code == 422

@@ -129,6 +129,120 @@
                         }
                     }
                 }
+            },
+            "patch": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Update Me",
+                "description": "Ubah nama tampilan dan/atau kode wilayah asal. Field yang tidak dikirim tidak berubah.\nNama di kisah yang sudah terbit tidak ikut berubah (author_display disalin saat terbit).",
+                "operationId": "update_me_api_me_patch",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ProfilPatch"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/me/password": {
+            "post": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Change Password",
+                "description": "Ganti kata sandi; wajib menyertakan kata sandi lama. Semua token lama (sesi di perangkat lain)\nlangsung tidak berlaku. Balasannya token baru untuk perangkat yang sedang dipakai.",
+                "operationId": "change_password_api_me_password_post",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PasswordChangeIn"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         "/api/me/saved": {
@@ -1987,6 +2101,7 @@
                     "kalender & wilayah"
                 ],
                 "summary": "Delete Event",
+                "description": "Hapus lunak: acara hilang dari semua daftar dan endpoint, tapi barisnya disimpan dengan status\n'deleted' supaya pesanan Sorotan dan bukti pembayarannya tidak ikut terhapus. Pesanan yang belum\ndibayar dibatalkan; pesanan yang menunggu verifikasi tetap diputuskan kurator (mis. ditolak + refund).",
                 "operationId": "delete_event_api_events__event_id__delete",
                 "parameters": [
                     {
@@ -3113,6 +3228,59 @@
                 ],
                 "title": "LoginIn"
             },
+            "PasswordChangeIn": {
+                "properties": {
+                    "old_password": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "title": "Old Password"
+                    },
+                    "new_password": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 8,
+                        "title": "New Password"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "old_password",
+                    "new_password"
+                ],
+                "title": "PasswordChangeIn"
+            },
+            "ProfilPatch": {
+                "properties": {
+                    "display_name": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 60,
+                                "minLength": 2
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Display Name"
+                    },
+                    "home_region_code": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 20
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Home Region Code"
+                    }
+                },
+                "type": "object",
+                "title": "ProfilPatch",
+                "description": "PATCH /api/me: hanya field yang dikirim yang diubah. home_region_code boleh null (hapus)."
+            },
             "RegisterIn": {
                 "properties": {
                     "email": {
@@ -3307,6 +3475,42 @@
                         "type": "boolean",
                         "title": "Oral Knowledge",
                         "default": false
+                    },
+                    "image_url": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 500
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Url"
+                    },
+                    "image_credit": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 200
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Credit"
+                    },
+                    "image_license": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 100
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image License"
                     }
                 },
                 "type": "object",
@@ -3419,6 +3623,42 @@
                             }
                         ],
                         "title": "Oral Knowledge"
+                    },
+                    "image_url": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 500
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Url"
+                    },
+                    "image_credit": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 200
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Credit"
+                    },
+                    "image_license": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 100
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image License"
                     }
                 },
                 "type": "object",

@@ -7,7 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..auth import current_user, new_id, optional_user, require_curator
 from ..db import emit, get_db, now_iso
 from ..domain import (ATTENDANCE_MAX, EVENT_MAX_DAYS, EVENT_YEAR_MAX, EVENT_YEAR_MIN, FEATURE_MAX_PER_REGION, PENDING_EVENTS_MAX, bbox, feature_until, haversine_km,
-                      is_featured, occurrences, validate_point)
+                      is_featured, occurrences, resume_feature, validate_point)
 from ..schemas import EventDecisionIn, EventIn, EventPatch, FeatureIn, event_out
 
 router = APIRouter(prefix="/api", tags=["kalender & wilayah"])
@@ -89,7 +89,9 @@ def list_events(
 
 
 def _get_event(conn, event_id: str):
-    row = conn.execute("SELECT * FROM cultural_events WHERE id=?", (event_id,)).fetchone()
+    # Acara yang dihapus kurator disimpan dengan status 'deleted' (pesanan Sorotan tetap tercatat),
+    # tapi bagi semua endpoint acara itu sudah tidak ada.
+    row = conn.execute("SELECT * FROM cultural_events WHERE id=? AND status!='deleted'", (event_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Acara tidak ditemukan")
     return row
@@ -132,8 +134,8 @@ def submit_event(body: EventIn, user=Depends(current_user), conn=Depends(get_db,
 
 @router.get("/events/mine", tags=["listing acara"])
 def my_events(user=Depends(current_user), conn=Depends(get_db, scope="function")):
-    rows = conn.execute("SELECT * FROM cultural_events WHERE created_by=? ORDER BY updated_at DESC",
-                        (user["id"],)).fetchall()
+    rows = conn.execute("SELECT * FROM cultural_events WHERE created_by=? AND status!='deleted' "
+                        "ORDER BY updated_at DESC", (user["id"],)).fetchall()
     return {"items": [event_out(r, owner_view=True) for r in rows]}
 
 
@@ -154,8 +156,13 @@ def decide_event(event_id: str, body: EventDecisionIn, curator=Depends(require_c
     if body.decision == "rejected" and not reason:
         raise HTTPException(422, "Alasan wajib diisi saat menolak")
     attendance = row["expected_attendance"] if body.expected_attendance is None else body.expected_attendance
-    conn.execute("UPDATE cultural_events SET status=?, review_note=?, expected_attendance=?, updated_at=? WHERE id=?",
-                 (body.decision, reason, attendance, now_iso(), event_id))
+    until, paused = row["featured_until"], row["featured_paused_since"]
+    if body.decision == "published" and paused:
+        # Sorotan dijeda selama acara ditinjau ulang: sisa masanya dihitung lagi mulai hari ini
+        until, paused = resume_feature(until, paused), None
+    conn.execute("UPDATE cultural_events SET status=?, review_note=?, expected_attendance=?, featured_until=?, "
+                 "featured_paused_since=?, updated_at=? WHERE id=?",
+                 (body.decision, reason, attendance, until, paused, now_iso(), event_id))
     row = _get_event(conn, event_id)
     if body.decision == "published":
         _emit_scheduled(conn, row)
@@ -176,9 +183,12 @@ def sorotan_slots_taken(conn, row, exclude_order_id: str | None = None) -> int:
     supaya tidak ada yang sudah transfer lalu ditolak karena slotnya diambil orang lain)."""
     region = conn.execute("SELECT cultural_region_id FROM region_codes WHERE code=?",
                           (row["region_code"],)).fetchone()[0]
+    # Sorotan yang dijeda karena acaranya sedang ditinjau ulang tetap memegang slotnya,
+    # supaya saat disetujui lagi wilayahnya tidak tiba-tiba berisi lebih dari batas.
     events = conn.execute(
         "SELECT e.id, e.featured_until FROM cultural_events e JOIN region_codes rc ON rc.code=e.region_code "
-        "WHERE rc.cultural_region_id=? AND e.status='published'", (region,)).fetchall()
+        "WHERE rc.cultural_region_id=? AND (e.status='published' "
+        "OR (e.status='in_review' AND e.featured_paused_since IS NOT NULL))", (region,)).fetchall()
     featured = {e["id"] for e in events if is_featured(e["featured_until"])}
     held = conn.execute(
         "SELECT DISTINCT o.event_id FROM sorotan_orders o JOIN cultural_events e ON e.id=o.event_id "
@@ -258,6 +268,9 @@ def update_event(event_id: str, body: EventPatch, user=Depends(current_user), co
     if needs_review:
         _check_pending_limit(conn, user["id"], exclude_id=event_id)
         changes.update(status="in_review", review_note=None)
+        # Sorotan yang sedang tampil dijeda selama tinjauan; sisanya dikembalikan saat disetujui lagi
+        if row["status"] == "published" and is_featured(row["featured_until"]) and not row["featured_paused_since"]:
+            changes["featured_paused_since"] = date.today().isoformat()
     changes["updated_at"] = now_iso()
     conn.execute(f"UPDATE cultural_events SET {', '.join(f'{k}=?' for k in changes)} WHERE id=?",
                  (*changes.values(), event_id))
@@ -272,8 +285,16 @@ def update_event(event_id: str, body: EventPatch, user=Depends(current_user), co
 
 @router.delete("/events/{event_id}", status_code=204)
 def delete_event(event_id: str, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
-    if not conn.execute("DELETE FROM cultural_events WHERE id=?", (event_id,)).rowcount:
-        raise HTTPException(404, "Acara tidak ditemukan")
+    """Hapus lunak: acara hilang dari semua daftar dan endpoint, tapi barisnya disimpan dengan status
+    'deleted' supaya pesanan Sorotan dan bukti pembayarannya tidak ikut terhapus. Pesanan yang belum
+    dibayar dibatalkan; pesanan yang menunggu verifikasi tetap diputuskan kurator (mis. ditolak + refund)."""
+    row = _get_event(conn, event_id)
+    conn.execute("UPDATE cultural_events SET status='deleted', updated_at=? WHERE id=?", (now_iso(), event_id))
+    conn.execute("UPDATE sorotan_orders SET status='cancelled', updated_at=? "
+                 "WHERE event_id=? AND status='awaiting_payment'", (now_iso(), event_id))
+    if row["status"] == "published":  # mitra yang membaca /api/feed perlu tahu acara ini hilang
+        emit(conn, "EventUnpublished", {"event_id": event_id, "region_code": row["region_code"],
+                                        "reason": "deleted"})
 
 
 @router.get("/regions")

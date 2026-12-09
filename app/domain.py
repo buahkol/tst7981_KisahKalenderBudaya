@@ -32,6 +32,8 @@ def validate_for_submit(sub: dict) -> None:
     sources = sub["sources"] if isinstance(sub["sources"], list) else json.loads(sub["sources"] or "[]")
     if not sources and not sub["oral_knowledge"]:
         errors.append("Cantumkan minimal satu sumber atau tandai sebagai pengetahuan lisan warga")
+    if sub.get("image_url") and not sub.get("image_credit"):
+        errors.append("Cantumkan pemilik atau pembuat foto")
     if errors:
         raise HTTPException(422, {"code": "submission_invalid", "errors": errors})
 
@@ -151,6 +153,33 @@ def feature_until(current: str | None, weeks: int, today: date | None = None) ->
     today = today or date.today()
     base = date.fromisoformat(current) + timedelta(days=1) if is_featured(current, today) else today
     return (base + timedelta(days=7 * weeks - 1)).isoformat()
+
+
+def resume_feature(featured_until: str | None, paused_since: str | None, today: date | None = None) -> str | None:
+    """Sorotan yang dijeda selama acara ditinjau ulang: sisa masa saat dijeda dihitung mulai hari ini.
+    Tidak pernah memperpendek masa yang sudah ada."""
+    if not featured_until or not paused_since:
+        return featured_until
+    today = today or date.today()
+    until, paused = date.fromisoformat(featured_until), date.fromisoformat(paused_since)
+    remaining = (until - paused).days + 1  # hari Sorotan yang belum terpakai saat dijeda
+    if remaining <= 0:
+        return featured_until
+    return max(until, today + timedelta(days=remaining - 1)).isoformat()
+
+
+def sorotan_window(ev: dict, current: str | None, today: date | None = None) -> tuple[int, date | None]:
+    """Berapa minggu Sorotan yang masih berguna untuk acara ini, dan kapan kemunculannya berakhir.
+    Sorotan dimulai hari ini, atau sehari setelah Sorotan yang berjalan berakhir. Membeli minggu
+    setelah acara selesai tidak berguna, karena acara yang sudah lewat tidak tampil di Beranda."""
+    today = today or date.today()
+    start = date.fromisoformat(current) + timedelta(days=1) if is_featured(current, today) else today
+    occ = next(iter(occurrences(ev, start, start + timedelta(days=400))), None)
+    if not occ:
+        return 0, None
+    end = occ[1]
+    weeks = -(-((end - start).days + 1) // 7)  # pembulatan ke atas
+    return min(max(weeks, 1), SOROTAN_MAX_WEEKS), end
 
 
 def _shift_year(d: date, year: int) -> date:

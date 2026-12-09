@@ -52,9 +52,11 @@ def create_submission(body: SubmissionIn, bg: BackgroundTasks, submit: bool = Fa
     sid, ts = new_id("sub"), now_iso()
     conn.execute(
         "INSERT INTO story_submissions(id,author_id,region_code,lat,lon,type,title,body,sources,oral_knowledge,"
-        "status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?, 'draft', ?, ?)",
+        "image_url,image_credit,image_license,status,created_at,updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'draft', ?, ?)",
         (sid, user["id"], body.region_code, body.lat, body.lon, body.type, body.title.strip(), body.body.strip(),
-         json.dumps([s.model_dump() for s in body.sources], ensure_ascii=False), int(body.oral_knowledge), ts, ts),
+         json.dumps([s.model_dump() for s in body.sources], ensure_ascii=False), int(body.oral_knowledge),
+         body.image_url, body.image_credit, body.image_license, ts, ts),
     )
     if submit:
         _submit(conn, _get_sub(conn, sid), user, bg)
@@ -176,11 +178,11 @@ def decide(sid: str, body: DecisionIn, curator=Depends(require_curator), conn=De
         story_id = new_id("sty")
         conn.execute(
             "INSERT INTO stories(id,submission_id,region_code,lat,lon,type,title,body,summary,sources,origin,"
-            "author_id,author_display,local_label,related_story_ids,published_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?, 'community', ?,?,?,?,?)",
+            "author_id,author_display,local_label,related_story_ids,published_at,image_url,image_credit,image_license) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?, 'community', ?,?,?,?,?,?,?,?)",
             (story_id, sid, sub["region_code"], sub["lat"], sub["lon"], sub["type"], sub["title"], text, summary,
              sub["sources"], author["id"], author["display_name"], int(bool(same_region and same_region[0])),
-             json.dumps(related), ts),
+             json.dumps(related), ts, sub["image_url"], sub["image_credit"], sub["image_license"]),
         )
         conn.execute("INSERT INTO stories_fts(story_id,title,body) VALUES (?,?,?)", (story_id, sub["title"], text))
         conn.execute("UPDATE users SET published_count=published_count+1 WHERE id=?", (author["id"],))

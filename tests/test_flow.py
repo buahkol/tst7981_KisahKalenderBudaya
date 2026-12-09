@@ -279,9 +279,20 @@ def test_change_password(client):
     body = {"old_password": "sandi-lama-1", "new_password": "sandi-lama-1"}
     assert client.post("/api/me/password", headers=h, json=body).status_code == 422
     body = {"old_password": "sandi-lama-1", "new_password": "sandi-baru-1"}
-    assert client.post("/api/me/password", headers=h, json=body).status_code == 204
+    r = client.post("/api/me/password", headers=h, json=body)
+    assert r.status_code == 200, r.text
+    h_baru = auth(r.json()["access_token"])  # token baru untuk perangkat yang sedang dipakai
 
     login = lambda pw: client.post("/api/auth/login", json={"email": "sandi@test.id", "password": pw})
     assert login("sandi-lama-1").status_code == 401
     assert login("sandi-baru-1").status_code == 200
-    assert client.get("/api/me", headers=h).status_code == 200  # token lama tetap berlaku
+    assert client.get("/api/me", headers=h_baru).status_code == 200
+    # token lama (sesi di perangkat lain) tidak berlaku lagi
+    r = client.get("/api/me", headers=h)
+    assert r.status_code == 401 and "kata sandi diganti" in r.json()["detail"]
+    # token dari login sesudah ganti sandi tetap berlaku; ganti lagi mencabutnya juga
+    h_login = auth(login("sandi-baru-1").json()["access_token"])
+    assert client.get("/api/me", headers=h_login).status_code == 200
+    body = {"old_password": "sandi-baru-1", "new_password": "sandi-baru-2"}
+    assert client.post("/api/me/password", headers=h_baru, json=body).status_code == 200
+    assert client.get("/api/me", headers=h_login).status_code == 401

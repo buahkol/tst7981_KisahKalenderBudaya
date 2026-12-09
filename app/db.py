@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS cultural_events (
 CREATE INDEX IF NOT EXISTS ix_event_region ON cultural_events(region_code);
 -- Pesanan Sorotan oleh penyelenggara. Status: awaiting_payment -> awaiting_verification -> approved,
 -- atau rejected / cancelled / expired (tidak transfer dalam batas waktu).
+-- Acara tidak pernah dihapus permanen (status 'deleted'), jadi pesanan dan bukti bayarnya tetap ada
+-- walaupun event_id masih ON DELETE CASCADE.
 CREATE TABLE IF NOT EXISTS sorotan_orders (
   id TEXT PRIMARY KEY, event_id TEXT NOT NULL REFERENCES cultural_events(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id), weeks INTEGER NOT NULL,
@@ -150,6 +152,19 @@ MIGRATIONS = {
         ("featured_until", "TEXT"),
         # Foto acara (URL https, opsional): latar kartu Sorotan dan sampul Detail Acara.
         ("image_url", "TEXT"),
+        # Tanggal acara bersorotan masuk tinjauan ulang karena diubah penyelenggara. Saat disetujui lagi,
+        # sisa masa Sorotan yang tertahan dikembalikan (lihat decide_event), lalu kolom ini dikosongkan.
+        ("featured_paused_since", "TEXT"),
+    ],
+    "story_submissions": [
+        # Foto kiriman (link https) beserta pemilik/pembuatnya dan lisensinya; disalin ke kisah saat terbit.
+        ("image_url", "TEXT"),
+        ("image_credit", "TEXT"),
+        ("image_license", "TEXT"),
+    ],
+    "users": [
+        # Detik (epoch) kata sandi terakhir diganti. Token yang dibuat sebelum itu ditolak.
+        ("password_changed_at", "INTEGER"),
     ],
     "stories": [
         # Foto kisah: kisah seed memakai berkas bebas Wikimedia Commons, wajib disertai kredit & lisensi.

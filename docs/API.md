@@ -422,9 +422,10 @@ teams reading data do **not** need them, but they are documented for completenes
   are sent change. `display_name` is trimmed, 2–60 chars, and cannot be `null` (`422`). `home_region_code`
   must exist in `/api/regions/codes` (`422` otherwise); `null` or `""` clears it. Other keys (`email`,
   `role`, …) are ignored. Stories already published keep the author name they were published with.
-- `POST /api/me/password` body `{ old_password, new_password }` → `204`. `403` if `old_password` is wrong,
-  `422` if `new_password` is under 8 chars or equals the old one. Existing JWTs stay valid. Rate-limited
-  like `/api/auth/*`.
+- `POST /api/me/password` body `{ old_password, new_password }` → `{ access_token, token_type }`. `403` if
+  `old_password` is wrong, `422` if `new_password` is under 8 chars or equals the old one. Every JWT issued
+  before the change (sessions on other devices) stops working and gets `401` "Sesi berakhir karena kata
+  sandi diganti"; the client must store the returned token. Rate-limited like `/api/auth/*`.
 - `GET /api/me/saved` → `{ items: [ { ...Story, saved_at } ] }`.
 - `POST /api/stories/{id}/save` → `{ story_id, saved: true }` (idempotent), `404` if story missing.
 - `DELETE /api/stories/{id}/save` → `{ story_id, saved: false }`.
@@ -446,9 +447,16 @@ Body:
   "sources": [
     { "kind": "wikipedia", "url_or_ref": "https://id.wikipedia.org/...", "license": "CC BY-SA 4.0", "retrieved_at": "2026-01-01" }
   ],
-  "oral_knowledge": false
+  "oral_knowledge": false,
+  "image_url": "https://example.org/kendang.jpg",
+  "image_credit": "Warga Jelekong",
+  "image_license": "Milik pengirim"
 }
 ```
+
+- `image_url` (optional) must be `https://`; when set, `image_credit` (who took or owns the photo) is
+  required to submit. `image_license` is free text. On publish the three fields are copied to the story.
+  In `PATCH`, `null` removes the photo.
 
 - `sources[].kind` ∈ `wikipedia | buku | wawancara_warga | artikel | lainnya`
 - Either at least one source **or** `oral_knowledge: true` is required to submit.
@@ -488,10 +496,16 @@ Other endpoints:
     and emits `StoryPublished`
 
 - Event create/delete (`POST/DELETE /api/events`) is curator-only; `DELETE` returns `204` (`404` if unknown).
+  Delete is soft: the event gets `status: "deleted"` and disappears from every endpoint, but its Sorotan
+  orders and payment records are kept. Unpaid orders (`awaiting_payment`) are cancelled; orders awaiting
+  verification stay in the curator queue. A deleted published event emits `EventUnpublished` with
+  `reason: "deleted"`.
 - `PATCH /api/events/{id}`: curators may edit any event and its status is kept. The organizer who
   proposed it may edit their own event; if it was `published` or `rejected` it goes back to
   `in_review` (hidden from the calendar, counts toward the 5 pending limit) and a published one emits
-  `EventUnpublished`. Others get `403` (published) or `404` (not published).
+  `EventUnpublished`. An active Sorotan is paused (`featured_paused_since`, owner view) and keeps its
+  regional slot; when the curator publishes the event again, the days left at the pause are counted
+  from that day (`featured_until` moves forward, never back). Others get `403` (published) or `404` (not published).
 - Event validation: `source_url` must be `http(s)://`; `image_url` (optional photo) must be `https://`; years 2000–2100; duration at most 90 days.
   In `PATCH`, sending `null` for a required field returns `422` (only `description`/`source_url`/
   `image_url` can be cleared).
@@ -524,7 +538,11 @@ fields are set, `GET /api/sorotan/info` returns `open: false` and new orders get
 Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, or `rejected` / `cancelled` /
 `expired`.
 
-- `POST /api/events/{id}/sorotan-orders` — body `{ weeks: 1..4 }`. Only the event's proposer, only for a
+- `GET /api/events/{id}/sorotan` also returns `max_weeks` and `event_end`: a Sorotan starts today (or the
+  day after an active one ends) and buying weeks past the end of the event's next occurrence is useless,
+  so `max_weeks = ceil(days until event_end / 7)`, capped at 4; `0` when the event is over.
+- `POST /api/events/{id}/sorotan-orders` — body `{ weeks: 1..4 }`, at most `max_weeks` (`422`; `409` when
+  the event is over). Only the event's proposer, only for a
   `published` event (`409`); others get `403`. One running order per event (`409`), at most 3 running
   orders per user (`429`). The response carries `amount = price_per_week × weeks + unique_code`
   (`unique_code` 1–999, unique among running orders) and `payment: { bank, account_number, account_name }`;

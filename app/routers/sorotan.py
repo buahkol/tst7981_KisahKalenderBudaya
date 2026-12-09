@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..auth import current_user, new_id, require_curator
 from ..config import settings
 from ..db import get_db, now_iso
-from ..domain import FEATURE_MAX_PER_REGION, SOROTAN_MAX_WEEKS, SOROTAN_OPEN_ORDERS_MAX, is_featured
+from ..domain import FEATURE_MAX_PER_REGION, SOROTAN_MAX_WEEKS, SOROTAN_OPEN_ORDERS_MAX, is_featured, sorotan_window
 from ..schemas import SorotanDecisionIn, SorotanOrderIn, TransferIn
 from .calendar import _get_event, apply_feature, check_sorotan_slot, sorotan_slots_taken
 
@@ -97,9 +97,13 @@ def event_sorotan(event_id: str, user=Depends(current_user), conn=Depends(get_db
     active = is_featured(ev["featured_until"])
     open_order = next((o for o in orders if o["status"] in OPEN), None)
     taken = sorotan_slots_taken(conn, ev, open_order["id"] if open_order else None)
+    max_weeks, event_end = sorotan_window(dict(ev), ev["featured_until"])
     return {
-        "event_id": event_id, "event_status": ev["status"], "featured": active,
+        "event_id": event_id, "event_status": ev["status"], "featured": active and not ev["featured_paused_since"],
         "featured_until": ev["featured_until"] if active else None,
+        "featured_paused_since": ev["featured_paused_since"],
+        # Minggu Sorotan yang masih berguna: tidak melewati akhir (kemunculan berikutnya) acara
+        "max_weeks": max_weeks, "event_end": event_end.isoformat() if event_end else None,
         "slot_available": active or taken < FEATURE_MAX_PER_REGION,
         "open_order": _order_out(open_order) if open_order else None,
         "history": [_order_out(o) for o in orders if o["status"] not in OPEN],
@@ -125,6 +129,11 @@ def create_order(event_id: str, body: SorotanOrderIn, user=Depends(current_user)
                           (user["id"], *OPEN)).fetchone()[0]
     if n_open >= SOROTAN_OPEN_ORDERS_MAX:
         raise HTTPException(429, f"Maksimal {SOROTAN_OPEN_ORDERS_MAX} pesanan Sorotan berjalan sekaligus")
+    max_weeks, event_end = sorotan_window(dict(ev), ev["featured_until"])
+    if not max_weeks:
+        raise HTTPException(409, "Acara sudah selesai, Sorotan tidak bisa dipasang")
+    if body.weeks > max_weeks:
+        raise HTTPException(422, f"Acara selesai {event_end.isoformat()}, jadi Sorotan paling lama {max_weeks} minggu")
     check_sorotan_slot(conn, ev)
     price = settings.sorotan_price_per_week
     code = _unique_code(conn)
