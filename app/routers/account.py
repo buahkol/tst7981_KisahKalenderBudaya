@@ -83,7 +83,8 @@ def login(body: LoginIn, request: Request, conn=Depends(get_db, scope="function"
     with _login_lock:
         # Hanya catatan IP ini yang dihapus: login benar dari satu IP tidak menghapus jejak penebak lain
         _login_fails.pop(by_ip, None)
-    return {"access_token": make_token(row["id"], row["role"]), "token_type": "bearer", "user": _user_out(dict(row), conn)}
+    return {"access_token": make_token(row["id"], row["role"], row["password_changed_at"]), "token_type": "bearer",
+            "user": _user_out(dict(row), conn)}
 
 
 @router.get("/me")
@@ -106,14 +107,19 @@ def update_me(body: ProfilPatch, user=Depends(current_user), conn=Depends(get_db
     return _user_out(dict(conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()), conn)
 
 
-@router.post("/me/password", status_code=204)
+@router.post("/me/password")
 def change_password(body: PasswordChangeIn, user=Depends(current_user), conn=Depends(get_db, scope="function")):
-    """Ganti kata sandi; wajib menyertakan kata sandi lama. Token yang sudah ada tetap berlaku."""
+    """Ganti kata sandi; wajib menyertakan kata sandi lama. Semua token lama (sesi di perangkat lain)
+    langsung tidak berlaku. Balasannya token baru untuk perangkat yang sedang dipakai."""
     if not verify_password(body.old_password, user["password_hash"]):
         raise HTTPException(403, "Kata sandi lama salah")
     if body.new_password == body.old_password:
         raise HTTPException(422, "Kata sandi baru harus berbeda dari yang lama")
-    conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(body.new_password), user["id"]))
+    # Versi kata sandi dalam milidetik, selalu naik walau diganti dua kali di milidetik yang sama
+    pwv = max(int(time.time() * 1000), (user["password_changed_at"] or 0) + 1)
+    conn.execute("UPDATE users SET password_hash=?, password_changed_at=? WHERE id=?",
+                 (hash_password(body.new_password), pwv, user["id"]))
+    return {"access_token": make_token(user["id"], user["role"], pwv), "token_type": "bearer"}
 
 
 @router.get("/me/saved")

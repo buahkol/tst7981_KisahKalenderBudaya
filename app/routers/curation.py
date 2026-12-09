@@ -29,9 +29,12 @@ def _submit(conn, sub: dict, user: dict, bg: BackgroundTasks) -> None:
     validate_for_submit(sub)
     check_daily_limit(conn, user["id"], settings.max_submissions_per_day)
     ts = now_iso()
+    # Kandidat duplikat dicari langsung di database saat kiriman masuk, bukan menunggu tugas AI,
+    # supaya aturan "duplikat wajib diputuskan" berlaku walau AI masih antre, lambat, atau mati.
+    first_assist = json.dumps({"duplicate_candidates": ai.find_duplicates(conn, sub)}, ensure_ascii=False)
     conn.execute(
-        "UPDATE story_submissions SET status='in_review', ai_status='queued', ai_assist=NULL, review=NULL, "
-        "submitted_at=?, updated_at=? WHERE id=?", (ts, ts, sub["id"]),
+        "UPDATE story_submissions SET status='in_review', ai_status='queued', ai_assist=?, review=NULL, "
+        "submitted_at=?, updated_at=? WHERE id=?", (first_assist, ts, ts, sub["id"]),
     )
     emit(conn, "SubmissionReceived", {"submission_id": sub["id"], "region_code": sub["region_code"]})
     conn.commit()  # pastikan tersimpan sebelum tugas AI di background membaca kiriman
@@ -52,9 +55,11 @@ def create_submission(body: SubmissionIn, bg: BackgroundTasks, submit: bool = Fa
     sid, ts = new_id("sub"), now_iso()
     conn.execute(
         "INSERT INTO story_submissions(id,author_id,region_code,lat,lon,type,title,body,sources,oral_knowledge,"
-        "status,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?,?,?, 'draft', ?, ?)",
+        "image_url,image_credit,image_license,status,created_at,updated_at) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?, 'draft', ?, ?)",
         (sid, user["id"], body.region_code, body.lat, body.lon, body.type, body.title.strip(), body.body.strip(),
-         json.dumps([s.model_dump() for s in body.sources], ensure_ascii=False), int(body.oral_knowledge), ts, ts),
+         json.dumps([s.model_dump() for s in body.sources], ensure_ascii=False), int(body.oral_knowledge),
+         body.image_url, body.image_credit, body.image_license, ts, ts),
     )
     if submit:
         _submit(conn, _get_sub(conn, sid), user, bg)
@@ -145,10 +150,24 @@ def ai_retry(sid: str, bg: BackgroundTasks, curator=Depends(require_curator), co
 @router.post("/review-queue/{sid}/decision", tags=["kurasi"])
 def decide(sid: str, body: DecisionIn, curator=Depends(require_curator), conn=Depends(get_db, scope="function")):
     sub = _get_sub(conn, sid)
+    if sub["status"] == "in_review":
+        # Kiriman lama (masuk sebelum duplikat dicari saat kirim) yang AI-nya belum selesai
+        assist = json.loads(sub["ai_assist"]) if sub["ai_assist"] else {}
+        if "duplicate_candidates" not in assist:
+            assist["duplicate_candidates"] = ai.find_duplicates(conn, sub)
+            sub["ai_assist"] = json.dumps(assist, ensure_ascii=False)
+            conn.execute("UPDATE story_submissions SET ai_assist=? WHERE id=?", (sub["ai_assist"], sid))
+            # Simpan walau keputusan di bawah ditolak (kurator perlu melihat kandidatnya), lalu ambil lagi
+            # kunci tulis dan baca ulang kiriman, supaya dua kurator tetap tidak bisa memutuskan bersamaan
+            conn.commit()
+            conn.execute("BEGIN IMMEDIATE")
+            sub = _get_sub(conn, sid)
     res = body.duplicate_resolution.model_dump() if body.duplicate_resolution else None
     decision = body.decision
-    if res and res["kind"] == "duplicate":
-        decision = "rejected"  # kiriman duplikat tidak diterbitkan
+    if res and res["kind"] == "duplicate" and decision == "published":
+        # Kiriman duplikat tidak diterbitkan. Minta revisi tetap minta revisi: dulu pilihan duplikat
+        # mengubah keputusan apa pun menjadi tolak, termasuk "Minta revisi".
+        decision = "rejected"
     curation_check(sub, curator, decision, res)
     if decision == "published" and res and res["kind"] == "linked":
         if not res.get("story_id") or not conn.execute(
@@ -176,13 +195,18 @@ def decide(sid: str, body: DecisionIn, curator=Depends(require_curator), conn=De
         story_id = new_id("sty")
         conn.execute(
             "INSERT INTO stories(id,submission_id,region_code,lat,lon,type,title,body,summary,sources,origin,"
-            "author_id,author_display,local_label,related_story_ids,published_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?, 'community', ?,?,?,?,?)",
+            "author_id,author_display,local_label,related_story_ids,published_at,image_url,image_credit,image_license) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?, 'community', ?,?,?,?,?,?,?,?)",
             (story_id, sid, sub["region_code"], sub["lat"], sub["lon"], sub["type"], sub["title"], text, summary,
              sub["sources"], author["id"], author["display_name"], int(bool(same_region and same_region[0])),
-             json.dumps(related), ts),
+             json.dumps(related), ts, sub["image_url"], sub["image_credit"], sub["image_license"]),
         )
         conn.execute("INSERT INTO stories_fts(story_id,title,body) VALUES (?,?,?)", (story_id, sub["title"], text))
+        for other in related:  # tautan versi lain berlaku dua arah
+            old = conn.execute("SELECT related_story_ids FROM stories WHERE id=?", (other,)).fetchone()
+            ids = json.loads(old["related_story_ids"] or "[]")
+            if story_id not in ids:
+                conn.execute("UPDATE stories SET related_story_ids=? WHERE id=?", (json.dumps(ids + [story_id]), other))
         conn.execute("UPDATE users SET published_count=published_count+1 WHERE id=?", (author["id"],))
         emit(conn, "StoryPublished", {"story_id": story_id, "submission_id": sid, "region_code": sub["region_code"]})
     elif decision == "rejected":

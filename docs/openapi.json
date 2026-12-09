@@ -193,7 +193,7 @@
                     "akun"
                 ],
                 "summary": "Change Password",
-                "description": "Ganti kata sandi; wajib menyertakan kata sandi lama. Token yang sudah ada tetap berlaku.",
+                "description": "Ganti kata sandi; wajib menyertakan kata sandi lama. Semua token lama (sesi di perangkat lain)\nlangsung tidak berlaku. Balasannya token baru untuk perangkat yang sedang dipakai.",
                 "operationId": "change_password_api_me_password_post",
                 "parameters": [
                     {
@@ -224,8 +224,13 @@
                     }
                 },
                 "responses": {
-                    "204": {
-                        "description": "Successful Response"
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
                     },
                     "422": {
                         "description": "Validation Error",
@@ -2281,6 +2286,7 @@
                     "kalender & wilayah"
                 ],
                 "summary": "Delete Event",
+                "description": "Hapus lunak: acara hilang dari semua daftar dan endpoint, tapi barisnya disimpan dengan status\n'deleted' supaya pesanan Sorotan dan bukti pembayarannya tidak ikut terhapus. Pesanan yang belum\ndibayar dibatalkan; pesanan yang menunggu verifikasi tetap diputuskan kurator (mis. ditolak + refund).",
                 "operationId": "delete_event_api_events__event_id__delete",
                 "parameters": [
                     {
@@ -3654,6 +3660,42 @@
                         "type": "boolean",
                         "title": "Oral Knowledge",
                         "default": false
+                    },
+                    "image_url": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 500
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Url"
+                    },
+                    "image_credit": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 200
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Credit"
+                    },
+                    "image_license": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 100
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image License"
                     }
                 },
                 "type": "object",
@@ -3766,6 +3808,42 @@
                             }
                         ],
                         "title": "Oral Knowledge"
+                    },
+                    "image_url": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 500
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Url"
+                    },
+                    "image_credit": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 200
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Credit"
+                    },
+                    "image_license": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 100
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image License"
                     }
                 },
                 "type": "object",

@@ -33,6 +33,13 @@ def _https_url(v: str | None) -> str | None:
     return v
 
 
+def _blank_none(v: str | None) -> str | None:
+    """Teks opsional: spasi di ujung dibuang, string kosong disimpan sebagai null."""
+    if v is None:
+        return None
+    return v.strip() or None
+
+
 def _reject_nulls(data, fields: set[str]):
     """Di PATCH, field yang dikirim eksplisit null untuk kolom NOT NULL dulu memicu HTTP 500."""
     if isinstance(data, dict):
@@ -122,6 +129,13 @@ class SubmissionIn(Masukan):
     # Dibatasi supaya satu kiriman tidak bisa dipakai menimbun data (dulu tanpa batas)
     sources: list[SourceIn] = Field([], max_length=10)
     oral_knowledge: bool = False
+    # Foto kisah (opsional): link https, pemilik/pembuat foto (wajib bila ada foto), dan lisensinya
+    image_url: str | None = Field(None, max_length=500)
+    image_credit: str | None = Field(None, max_length=200)
+    image_license: str | None = Field(None, max_length=100)
+
+    _img = field_validator("image_url")(classmethod(lambda cls, v: _https_url(v)))
+    _img_text = field_validator("image_credit", "image_license")(classmethod(lambda cls, v: _blank_none(v)))
 
 
 class SubmissionPatch(Masukan):
@@ -133,7 +147,13 @@ class SubmissionPatch(Masukan):
     lon: float | None = None
     sources: list[SourceIn] | None = Field(None, max_length=10)
     oral_knowledge: bool | None = None
+    # null menghapus foto
+    image_url: str | None = Field(None, max_length=500)
+    image_credit: str | None = Field(None, max_length=200)
+    image_license: str | None = Field(None, max_length=100)
 
+    _img = field_validator("image_url")(classmethod(lambda cls, v: _https_url(v)))
+    _img_text = field_validator("image_credit", "image_license")(classmethod(lambda cls, v: _blank_none(v)))
     _not_null = model_validator(mode="before")(
         classmethod(lambda cls, d: _reject_nulls(d, {"region_code", "type", "title", "body", "sources",
                                                      "oral_knowledge"})))
@@ -243,6 +263,7 @@ def submission_out(r) -> dict:
         "review": json.loads(r["review"]) if r["review"] else None,
         "story_id": r["story_id"], "created_at": r["created_at"],
         "updated_at": r["updated_at"], "submitted_at": r["submitted_at"],
+        "image_url": r["image_url"], "image_credit": r["image_credit"], "image_license": r["image_license"],
     }
 
 
@@ -271,11 +292,12 @@ def event_out(r, occ=None, owner_view: bool = False) -> dict:
         "setting": r["setting"], "expected_attendance": r["expected_attendance"],
         "recurrence": r["recurrence"], "source_url": r["source_url"], "image_url": r["image_url"],
         "updated_at": r["updated_at"],
-        "featured": is_featured(r["featured_until"]),
+        # Sorotan yang dijeda (acara sedang ditinjau ulang) tidak dihitung tampil
+        "featured": is_featured(r["featured_until"]) and not r["featured_paused_since"],
     }
     if owner_view:
         d.update(status=r["status"], review_note=r["review_note"], featured_until=r["featured_until"],
-                 created_by=r["created_by"])
+                 featured_paused_since=r["featured_paused_since"], created_by=r["created_by"])
     if occ:
         s, e, confirmed = occ
         d.update(start_date=s.isoformat(), end_date=e.isoformat(), date_confirmed=confirmed)

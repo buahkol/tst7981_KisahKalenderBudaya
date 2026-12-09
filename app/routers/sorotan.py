@@ -16,7 +16,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from ..auth import current_user, new_id, require_curator
 from ..config import settings
 from ..db import get_db, now_iso
-from ..domain import FEATURE_MAX_PER_REGION, SOROTAN_MAX_WEEKS, SOROTAN_OPEN_ORDERS_MAX, is_featured
+from ..domain import (FEATURE_MAX_PER_REGION, SOROTAN_MAX_WEEKS, SOROTAN_OPEN_ORDERS_MAX, feature_until, is_featured,
+                      sorotan_window)
 from ..schemas import SorotanDecisionIn, SorotanOrderIn, TransferIn
 from .calendar import _get_event, apply_feature, check_sorotan_slot, sorotan_slots_taken
 
@@ -40,16 +41,26 @@ def _order_out(o, curator_view: bool = False) -> dict:
     d = {k: o[k] for k in ("id", "event_id", "weeks", "price_per_week", "unique_code", "amount", "status",
                            "sender_name", "transfer_note", "paid_at", "expires_at", "decided_at",
                            "decision_note", "featured_until", "created_at", "updated_at")}
-    d["event_name"] = o["event_name"]
+    # event_status juga untuk pemesan: acara yang dihapus kurator tidak muncul lagi di Acara Saya,
+    # jadi pesanannya ditampilkan dari daftar ini beserta keputusan kurator
+    d.update(event_name=o["event_name"], event_status=o["event_status"])
     if o["status"] == "awaiting_payment":
         d["payment"] = _payment_info()
     if curator_view:
         d.update(user_id=o["user_id"], user_display=o["user_display"], user_email=o["user_email"],
-                 event_status=o["event_status"], event_featured_until=o["event_featured_until"])
+                 event_featured_until=o["event_featured_until"])
+        if o["status"] in OPEN and o["event_status"] != "deleted":
+            # Masa tayang dihitung sejak diverifikasi, bukan sejak dipesan. Kurator diperlihatkan
+            # sampai kapan Sorotan berjalan kalau diaktifkan hari ini dibanding akhir acaranya.
+            ev = {"start_date": o["event_start"], "end_date": o["event_end_date"], "recurrence": o["event_recurrence"]}
+            _, end = sorotan_window(ev, o["event_featured_until"])
+            d.update(event_end=end.isoformat() if end else None,
+                     featured_until_if_approved=feature_until(o["event_featured_until"], o["weeks"]))
     return d
 
 
 _SELECT = ("SELECT o.*, e.name AS event_name, e.status AS event_status, e.featured_until AS event_featured_until, "
+           "e.start_date AS event_start, e.end_date AS event_end_date, e.recurrence AS event_recurrence, "
            "u.display_name AS user_display, u.email AS user_email FROM sorotan_orders o "
            "JOIN cultural_events e ON e.id=o.event_id JOIN users u ON u.id=o.user_id")
 
@@ -97,9 +108,13 @@ def event_sorotan(event_id: str, user=Depends(current_user), conn=Depends(get_db
     active = is_featured(ev["featured_until"])
     open_order = next((o for o in orders if o["status"] in OPEN), None)
     taken = sorotan_slots_taken(conn, ev, open_order["id"] if open_order else None)
+    max_weeks, event_end = sorotan_window(dict(ev), ev["featured_until"])
     return {
-        "event_id": event_id, "event_status": ev["status"], "featured": active,
+        "event_id": event_id, "event_status": ev["status"], "featured": active and not ev["featured_paused_since"],
         "featured_until": ev["featured_until"] if active else None,
+        "featured_paused_since": ev["featured_paused_since"],
+        # Minggu Sorotan yang masih berguna: tidak melewati akhir (kemunculan berikutnya) acara
+        "max_weeks": max_weeks, "event_end": event_end.isoformat() if event_end else None,
         "slot_available": active or taken < FEATURE_MAX_PER_REGION,
         "open_order": _order_out(open_order) if open_order else None,
         "history": [_order_out(o) for o in orders if o["status"] not in OPEN],
@@ -113,6 +128,9 @@ def create_order(event_id: str, body: SorotanOrderIn, user=Depends(current_user)
         raise HTTPException(409, "Pembayaran Sorotan belum dibuka")
     _expire(conn)
     ev = _get_event(conn, event_id)
+    if user["role"] == "curator":
+        # Kurator yang memverifikasi pembayaran, jadi tidak ikut memesan (menghindari benturan kepentingan)
+        raise HTTPException(403, "Kurator tidak bisa memesan Sorotan")
     if ev["created_by"] != user["id"]:
         # Kurator memakai POST /events/{id}/feature; acara orang lain tidak bisa dipesankan
         raise HTTPException(403 if ev["status"] == "published" else 404,
@@ -125,6 +143,11 @@ def create_order(event_id: str, body: SorotanOrderIn, user=Depends(current_user)
                           (user["id"], *OPEN)).fetchone()[0]
     if n_open >= SOROTAN_OPEN_ORDERS_MAX:
         raise HTTPException(429, f"Maksimal {SOROTAN_OPEN_ORDERS_MAX} pesanan Sorotan berjalan sekaligus")
+    max_weeks, event_end = sorotan_window(dict(ev), ev["featured_until"])
+    if not max_weeks:
+        raise HTTPException(409, "Acara sudah selesai, Sorotan tidak bisa dipasang")
+    if body.weeks > max_weeks:
+        raise HTTPException(422, f"Acara selesai {event_end.isoformat()}, jadi Sorotan paling lama {max_weeks} minggu")
     check_sorotan_slot(conn, ev)
     price = settings.sorotan_price_per_week
     code = _unique_code(conn)
@@ -202,8 +225,16 @@ def decide_order(order_id: str, body: SorotanDecisionIn, curator=Depends(require
         if not reason:
             raise HTTPException(422, "Alasan wajib diisi saat menolak (mis. dana belum masuk)")
     else:
-        # Acara yang sedang dicek ulang (diubah penyelenggara) harus terbit lagi dulu
-        until = apply_feature(conn, _get_event(conn, o["event_id"]), o["weeks"], exclude_order_id=order_id)
+        ev = conn.execute("SELECT * FROM cultural_events WHERE id=?", (o["event_id"],)).fetchone()
+        blocked = {
+            "deleted": "Acara sudah dihapus. Tolak pesanan ini dan kembalikan dananya.",
+            "rejected": "Perubahan acara ditolak, jadi Sorotan belum bisa diaktifkan. Tunggu acaranya diajukan "
+                        "ulang dan disetujui, atau tolak pesanan ini dan kembalikan dananya.",
+            "in_review": "Acara sedang dicek ulang setelah diubah penyelenggara. Setujui acaranya dulu di Antrean Acara.",
+        }
+        if ev["status"] in blocked:
+            raise HTTPException(409, blocked[ev["status"]])
+        until = apply_feature(conn, ev, o["weeks"], exclude_order_id=order_id)
     conn.execute("UPDATE sorotan_orders SET status=?, decision_note=?, decided_by=?, decided_at=?, featured_until=?, "
                  "updated_at=? WHERE id=?", (body.decision, reason, curator["id"], now_iso(), until, now_iso(), order_id))
     return _order_out(_get_order(conn, order_id), curator_view=True)

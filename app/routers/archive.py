@@ -128,6 +128,14 @@ def get_story(story_id: str, request: Request, count_read: bool = True,
         recompute_popularity(conn, story_id)
         row = conn.execute("SELECT * FROM stories WHERE id=?", (story_id,)).fetchone()
     out = story_out(row)
+    # Versi lain dari kisah ini (ditautkan kurator), dengan judul supaya app tidak perlu memuat satu per satu
+    ids = out["related_story_ids"]
+    if ids:
+        found = {r["id"]: r for r in conn.execute(
+            f"SELECT id, title, type FROM stories WHERE id IN ({','.join('?' * len(ids))})", ids).fetchall()}
+        out["related"] = [{"id": i, "title": found[i]["title"], "type": found[i]["type"]} for i in ids if i in found]
+    else:
+        out["related"] = []
     if user:
         out["saved_by_me"] = bool(conn.execute(
             "SELECT 1 FROM saved_stories WHERE user_id=? AND story_id=?", (user["id"], story_id)).fetchone())
@@ -192,6 +200,11 @@ def takedown_story(story_id: str, body: TakedownIn, curator=Depends(require_cura
                 "DELETE FROM story_votes WHERE story_id=?",
                 "DELETE FROM story_reads_daily WHERE story_id=?", "DELETE FROM stories WHERE id=?"):
         conn.execute(sql, (story_id,))
+    # Lepaskan tautan "versi lain" yang menunjuk ke kisah ini
+    for other in conn.execute("SELECT id, related_story_ids FROM stories WHERE related_story_ids LIKE ?",
+                              (f'%"{story_id}"%',)).fetchall():
+        ids = [i for i in json.loads(other["related_story_ids"]) if i != story_id]
+        conn.execute("UPDATE stories SET related_story_ids=? WHERE id=?", (json.dumps(ids), other["id"]))
     if row["author_id"]:
         conn.execute("UPDATE users SET published_count=MAX(published_count-1, 0) WHERE id=?", (row["author_id"],))
     if row["submission_id"]:

@@ -32,9 +32,11 @@ def verify_password(pw: str, stored: str) -> bool:
         return False
 
 
-def make_token(user_id: str, role: str) -> str:
+def make_token(user_id: str, role: str, pwv: int | None = None) -> str:
+    """pwv = versi kata sandi (users.password_changed_at saat token dibuat, 0 bila belum pernah diganti)."""
     exp = datetime.now(timezone.utc) + timedelta(hours=settings.jwt_ttl_hours)
-    return jwt.encode({"sub": user_id, "role": role, "exp": exp}, settings.jwt_secret, algorithm="HS256")
+    return jwt.encode({"sub": user_id, "role": role, "pwv": pwv or 0, "exp": exp},
+                      settings.jwt_secret, algorithm="HS256")
 
 
 def _user_from_header(authorization: str | None, conn):
@@ -47,6 +49,10 @@ def _user_from_header(authorization: str | None, conn):
     row = conn.execute("SELECT * FROM users WHERE id=?", (data["sub"],)).fetchone()
     if not row:
         raise HTTPException(401, "Pengguna tidak ditemukan")
+    # Token dari sebelum kata sandi diganti tidak berlaku lagi (sesi di perangkat lain keluar).
+    # Token lama tanpa klaim pwv dianggap versi 0, jadi tetap berlaku sampai sandi pertama kali diganti.
+    if (data.get("pwv") or 0) != (row["password_changed_at"] or 0):
+        raise HTTPException(401, "Sesi berakhir karena kata sandi diganti. Silakan masuk lagi.")
     return dict(row)
 
 
