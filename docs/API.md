@@ -450,37 +450,6 @@ for `euy_points`, `trust`, and the 14-day voting rule.
 - `POST /api/stories/{id}/save` → `{ story_id, saved: true }` (idempotent), `404` if story missing.
 - `DELETE /api/stories/{id}/save` → `{ story_id, saved: false }`.
 
-### 6.7 Profile photo
-
-- `PUT /api/me/avatar` body `{ image_base64 }` (JPEG, optionally prefixed `data:image/jpeg;base64,`) →
-  `{ avatar_url, size_bytes }`. Max **500 KB** after decoding (`413` above that), JPEG only (`422`
-  otherwise). Metadata segments (EXIF incl. GPS, XMP, comments) are stripped before storing.
-  The app crops to a square, resizes to ≤ 800 px and lowers JPEG quality until it fits.
-  nginx allows a 1 MB body on this path only (all other requests stay at 64 KB).
-- `DELETE /api/me/avatar` → `{ avatar_url: null }`.
-- `GET /api/users/{id}/avatar` → `image/jpeg`, `404` when the user has no photo. Use `avatar_url`
-  (a host-relative path with `?v=<version>`) from `/api/me`, `/api/users/{id}` or `/api/users/top`;
-  it changes on every upload, so responses are cached as `immutable`.
-- Photos are stored as BLOBs in SQLite, so `deploy/stb/backup.sh` backs them up with everything else.
-
-### 6.6 Votes and Euy Points
-
-- `PUT /api/stories/{id}/vote` body `{ value: 1 | -1 | 0 }` (`0` clears the vote) →
-  `{ story_id, my_vote, upvotes, downvotes, score }`. One vote per user per story; a new vote replaces
-  the old one. `403` on your own story, `404` if the story is missing, `422` for any other value.
-  The account must be at least **14 days old** to vote: otherwise `403` with
-  `detail = { code: "account_too_new", message, vote_allowed_from }`. Clearing a vote (`0`) is always allowed.
-- `GET /api/users/{user_id}` (public, no email) →
-  `{ id, display_name, role, home_region_code, joined_at, euy_points, trust, published_stories,
-  upvotes_received, downvotes_received, stories: [Story, ...] }` (latest 20 published stories).
-- `GET /api/users/top?limit=10` (public) → `{ items: [ { id, display_name, role, euy_points, trust,
-  published_stories } ] }`, authors with at least one published story, highest Euy Points first.
-- **Euy Points** = 10 × published stories + Σ(upvotes − downvotes) over those stories. Computed from
-  the stories that are currently published, so a takedown removes the story's points and votes.
-  Submissions that are not published earn nothing.
-- `trust` = `{ level, name, next_at }`, from Euy Points: `0` Pendatang (1), `10` Warga (2),
-  `50` Penutur (3), `150` Penjaga Kisah (4), `400` Sesepuh (5). `next_at` is `null` at the top level.
-
 ### 6.3 Submissions (contribution flow)
 
 `POST /api/submissions` — create a **draft**. Query `submit=true` sends it straight to review.
@@ -628,6 +597,37 @@ Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, o
   Sorotan only sets `featured: true` there and never changes its ordering.
 - Demo data: with `SEED_SOROTAN=1` (default) the server features the events in `app/seed/sorotan.json`
   (Imlek and Cap Go Meh, 4 weeks) at start, once per event and only if it was never featured and a slot is free.
+
+### 6.6 Votes and Euy Points
+
+- `PUT /api/stories/{id}/vote` body `{ value: 1 | -1 | 0 }` (`0` clears the vote) →
+  `{ story_id, my_vote, upvotes, downvotes, score }`. One vote per user per story; a new vote replaces
+  the old one. `403` on your own story, `404` if the story is missing, `422` for any other value.
+  The account must be at least **14 days old** to vote: otherwise `403` with
+  `detail = { code: "account_too_new", message, vote_allowed_from }`. Clearing a vote (`0`) is always allowed.
+- `GET /api/users/{user_id}` (public, no email) →
+  `{ id, display_name, role, home_region_code, joined_at, euy_points, trust, published_stories,
+  upvotes_received, downvotes_received, stories: [Story, ...] }` (latest 20 published stories).
+- `GET /api/users/top?limit=10` (public) → `{ items: [ { id, display_name, role, euy_points, trust,
+  published_stories } ] }`, authors with at least one published story, highest Euy Points first.
+- **Euy Points** = 10 × published stories + Σ(upvotes − downvotes) over those stories. Computed from
+  the stories that are currently published, so a takedown removes the story's points and votes.
+  Submissions that are not published earn nothing.
+- `trust` = `{ level, name, next_at }`, from Euy Points: `0` Pendatang (1), `10` Warga (2),
+  `50` Penutur (3), `150` Penjaga Kisah (4), `400` Sesepuh (5). `next_at` is `null` at the top level.
+
+### 6.7 Profile photo
+
+- `PUT /api/me/avatar` body `{ image_base64 }` (JPEG, optionally prefixed `data:image/jpeg;base64,`) →
+  `{ avatar_url, size_bytes }`. Max **500 KB** after decoding (`413` above that), JPEG only (`422`
+  otherwise). Metadata segments (EXIF incl. GPS, XMP, comments) are stripped before storing.
+  The app crops to a square, resizes to ≤ 800 px and lowers JPEG quality until it fits.
+  nginx allows a 1 MB body on this path only (all other requests stay at 64 KB).
+- `DELETE /api/me/avatar` → `{ avatar_url: null }`.
+- `GET /api/users/{id}/avatar` → `image/jpeg`, `404` when the user has no photo. Use `avatar_url`
+  (a host-relative path with `?v=<version>`) from `/api/me`, `/api/users/{id}` or `/api/users/top`;
+  it changes on every upload, so responses are cached as `immutable`.
+- Photos are stored as BLOBs in SQLite, so `deploy/stb/backup.sh` backs them up with everything else.
 
 ---
 
