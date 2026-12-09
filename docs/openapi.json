@@ -292,6 +292,151 @@
                 }
             }
         },
+        "/api/me/avatar": {
+            "put": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Upload Avatar",
+                "description": "Ganti foto profil. App memotong foto jadi persegi dan mengompresnya ke <= 500 KB (JPEG).\nMetadata (EXIF, termasuk lokasi GPS) dibuang sebelum disimpan. 413 jika terlalu besar.",
+                "operationId": "upload_avatar_api_me_avatar_put",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/AvatarIn"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Delete Avatar",
+                "operationId": "delete_avatar_api_me_avatar_delete",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/users/{user_id}/avatar": {
+            "get": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Get Avatar",
+                "description": "Foto profil (JPEG). URL dari avatar_url memuat versi (?v=), jadi boleh di-cache selamanya.",
+                "operationId": "get_avatar_api_users__user_id__avatar_get",
+                "parameters": [
+                    {
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "User Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "image/jpeg": {}
+                        }
+                    },
+                    "404": {
+                        "description": "Tanpa foto"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/users/top": {
             "get": {
                 "tags": [
@@ -2971,6 +3116,22 @@
     },
     "components": {
         "schemas": {
+            "AvatarIn": {
+                "properties": {
+                    "image_base64": {
+                        "type": "string",
+                        "maxLength": 1000000,
+                        "minLength": 100,
+                        "title": "Image Base64",
+                        "description": "JPEG dalam base64 (boleh berawalan data:image/jpeg;base64,)"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "image_base64"
+                ],
+                "title": "AvatarIn"
+            },
             "DecisionIn": {
                 "properties": {
                     "decision": {
