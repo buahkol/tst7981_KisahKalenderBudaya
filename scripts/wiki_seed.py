@@ -28,7 +28,13 @@ MIN_LEN, TARGET_LEN, MAX_LEN = 150, 1400, 3000
 STOP_SECTIONS = {"referensi", "rujukan", "catatan", "catatan kaki", "lihat pula", "lihat juga", "pranala luar",
                  "bacaan lanjutan", "galeri", "daftar pustaka", "sumber", "kepustakaan", "pustaka"}
 
-# (judul artikel, jenis, kode kecamatan, (lat, lon) cadangan atau None, judul kisah atau None)
+# Untuk kisah yang tidak terikat satu tempat (alat musik, tari, makanan): simpan tanpa titik.
+# Dulu dipakai titik pusat kota sebagai cadangan, akibatnya app membuka peta ke pusat kota dan
+# "wisata di sekitar" selalu Jalan Braga.
+TANPA_TITIK = "tanpa-titik"
+FOTO = ("image_url", "image_credit", "image_license", "image_page")
+
+# (judul artikel, jenis, kode kecamatan, (lat, lon) cadangan / None / TANPA_TITIK, judul kisah atau None)
 CANDIDATES = [
     # legenda & alam
     ("Gunung Burangrang", "legenda", "32.17.03", (-6.7667, 107.5667), None),
@@ -69,25 +75,25 @@ CANDIDATES = [
     ("Waduk Saguling", "sejarah", "32.17.16", None, None),
     # tradisi
     ("Karinding", "tradisi", "32.73.26", (-6.9050, 107.7000), None),
-    ("Calung", "tradisi", "32.73.19", (-6.9175, 107.6093), None),
+    ("Calung", "tradisi", "32.73.19", TANPA_TITIK, None),
     ("Degung", "tradisi", "32.73.11", (-6.9230, 107.6060), None),
-    ("Kacapi", "tradisi", "32.73.19", (-6.9175, 107.6093), None),
-    ("Pantun Sunda", "tradisi", "32.73.19", (-6.9175, 107.6093), None),
-    ("Tari Merak", "tradisi", "32.73.19", (-6.9175, 107.6093), None),
+    ("Kacapi", "tradisi", "32.73.19", TANPA_TITIK, None),
+    ("Pantun Sunda", "tradisi", "32.73.19", TANPA_TITIK, None),
+    ("Tari Merak", "tradisi", "32.73.19", TANPA_TITIK, None),
     # kuliner
     ("Colenak", "kuliner", "32.73.14", (-6.9130, 107.6460), None),
-    ("Cireng", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
-    ("Cimol", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
-    ("Cilok", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
-    ("Seblak", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
-    ("Mi kocok", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
+    ("Cireng", "kuliner", "32.73.19", TANPA_TITIK, None),
+    ("Cimol", "kuliner", "32.73.19", TANPA_TITIK, None),
+    ("Cilok", "kuliner", "32.73.19", TANPA_TITIK, None),
+    ("Seblak", "kuliner", "32.73.19", TANPA_TITIK, None),
+    ("Mi kocok", "kuliner", "32.73.19", TANPA_TITIK, None),
     ("Borondong", "kuliner", "32.04.33", (-7.0450, 107.7550), None),
     ("Tapai singkong", "kuliner", "32.17.08", (-6.8430, 107.4970), "Peuyeum, Tapai Singkong Sunda"),
-    ("Bajigur", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
-    ("Nasi timbel", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
-    ("Lotek", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
-    ("Misro", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
-    ("Oncom", "kuliner", "32.73.19", (-6.9175, 107.6093), None),
+    ("Bajigur", "kuliner", "32.73.19", TANPA_TITIK, None),
+    ("Nasi timbel", "kuliner", "32.73.19", TANPA_TITIK, None),
+    ("Lotek", "kuliner", "32.73.19", TANPA_TITIK, None),
+    ("Misro", "kuliner", "32.73.19", TANPA_TITIK, None),
+    ("Oncom", "kuliner", "32.73.19", TANPA_TITIK, None),
 ]
 
 
@@ -178,6 +184,7 @@ def main() -> None:
     existing = json.loads(SEED.read_text(encoding="utf-8"))
     taken_urls = {s["sources"][0]["url_or_ref"] for s in existing if not s["id"].startswith("sty_w")}
     kept = [s for s in existing if not s["id"].startswith("sty_w")]
+    foto_lama = {s["id"]: s for s in existing if s["id"].startswith("sty_w")}
     today = date.today().isoformat()
     new, skipped = [], []
 
@@ -195,18 +202,21 @@ def main() -> None:
         if len(body) < MIN_LEN:
             skipped.append((title, f"teks terlalu pendek ({len(body)})"))
             continue
-        coords = page.get("coordinates", [{}])[0]
-        latlon = ((coords["lat"], coords["lon"]) if coords.get("lat") is not None
-                  else wikidata_coords(page.get("pageprops", {}).get("wikibase_item")) or fallback)
-        if not latlon or not (-7.4 < latlon[0] < -6.6 and 107.2 < latlon[1] < 108.0):
-            latlon = fallback  # koordinat di luar Bandung Raya (mis. muara sungai, asal hidangan)
-        if not latlon:
-            skipped.append((title, "tanpa koordinat"))
-            continue
+        if fallback == TANPA_TITIK:
+            latlon = None
+        else:
+            coords = page.get("coordinates", [{}])[0]
+            latlon = ((coords["lat"], coords["lon"]) if coords.get("lat") is not None
+                      else wikidata_coords(page.get("pageprops", {}).get("wikibase_item")) or fallback)
+            if not latlon or not (-7.4 < latlon[0] < -6.6 and 107.2 < latlon[1] < 108.0):
+                latlon = fallback  # koordinat di luar Bandung Raya (mis. muara sungai, asal hidangan)
+            if not latlon:
+                skipped.append((title, "tanpa koordinat"))
+                continue
         revid = page["revisions"][0]["revid"]
         new.append({
             "id": story_id(page["title"]), "type": kind, "region_code": code,
-            "lat": round(latlon[0], 5), "lon": round(latlon[1], 5),
+            "lat": round(latlon[0], 5) if latlon else None, "lon": round(latlon[1], 5) if latlon else None,
             "title": story_title or page["title"], "body": body,
             "sources": [{
                 "kind": "wikipedia",
@@ -216,6 +226,9 @@ def main() -> None:
                 "retrieved_at": today,
             }],
         })
+        # Foto dari scripts/commons_images.py ikut dipertahankan saat kisah dibuat ulang
+        lama = foto_lama.get(new[-1]["id"], {})
+        new[-1].update({k: lama[k] for k in FOTO if k in lama})
         print(f"ok   {page['title']:<40} {len(body):>5} chr  {code}  {latlon}")
 
     for t, why in skipped:

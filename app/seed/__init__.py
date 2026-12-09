@@ -58,6 +58,7 @@ def load_seed() -> None:
             if n:
                 log.info("Seed %s: %d baru", name, n)
         _backfill_images(conn)
+        _clear_seed_points(conn)
 
     if settings.seed_sorotan:
         load_sorotan_demo()
@@ -85,6 +86,16 @@ def _backfill_images(conn) -> None:
                 (*(s.get(k) for k in IMAGE_FIELDS), s["id"])).rowcount
     if n:
         log.info("Foto kisah seed diisi: %d", n)
+
+
+def _clear_seed_points(conn) -> None:
+    """Kisah seed yang di stories.json sengaja tanpa titik (alat musik, tari, makanan) dulu dimuat dengan
+    titik cadangan pusat kota. Kosongkan titiknya di database lama supaya app tidak membuka peta ke sana."""
+    ids = [(s["id"],) for s in _load("stories.json") if s.get("lat") is None]
+    n = sum(conn.execute("UPDATE stories SET lat=NULL, lon=NULL WHERE id=? AND origin='seed_ai' "
+                         "AND lat IS NOT NULL", i).rowcount for i in ids)
+    if n:
+        log.info("Titik cadangan kisah seed dikosongkan: %d", n)
 
 
 def _backfill_legacy(conn) -> None:

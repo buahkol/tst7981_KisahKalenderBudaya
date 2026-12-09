@@ -442,3 +442,17 @@ def test_seed_story_images_backfilled_on_old_db(client):
     got = client.get(f"/api/stories/{s['id']}").json()
     assert (got["image_url"], got["image_credit"], got["image_license"]) == \
         (s["image_url"], s["image_credit"], s["image_license"])
+
+
+def test_seed_placeholder_points_cleared_on_old_db(client):
+    """Database lama memuat kisah kuliner/seni dengan titik cadangan pusat kota; stories.json kini tanpa titik.
+    Restart mengosongkan titiknya, Jalan Braga (titik asli yang kebetulan sama) tidak tersentuh."""
+    from app.seed import load_seed
+    with tx() as conn:
+        conn.execute("UPDATE stories SET lat=-6.9175, lon=107.6093 WHERE id='sty_wd0b6269f'")  # Cireng
+    assert client.get("/api/stories/sty_wd0b6269f").json()["location"] is not None
+    load_seed()
+    assert client.get("/api/stories/sty_wd0b6269f").json()["location"] is None
+    assert client.get("/api/stories/sty_seed09").json()["location"] == {"lat": -6.9175, "lon": 107.6093}
+    near = client.get("/api/stories/nearby", params={"lat": -6.9175, "lon": 107.6093, "radius_km": 0.1}).json()["items"]
+    assert [k["id"] for k in near] == ["sty_seed09"]
