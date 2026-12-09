@@ -19,7 +19,7 @@ log = logging.getLogger("kkb.ai")
 last_engine_status: dict = {"engine": None, "at": None, "error": None}
 
 # Naikkan setiap kali SYSTEM_PROMPT berubah, supaya hasil lama di ai_cache tidak dipakai lagi.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 ALLOWED_FLAGS = {"SARA", "info_pribadi", "kekerasan", "promosi"}
 
 SYSTEM_PROMPT = """Kamu asisten kurator kisah budaya Indonesia. Balas HANYA dengan satu objek JSON valid:
@@ -42,7 +42,7 @@ Pertahankan pembagian paragraf seperti aslinya.
 Contoh. Asli: "kata urang sunda mah ,kendang itu teh nu ngajaga sawah.anak anak suka nonton"
 Rapi: "Kata urang Sunda mah, kendang itu teh nu ngajaga sawah. Anak-anak suka nonton"
 
-summary: ringkasan isi dalam bahasa Indonesia, paling banyak 80 kata.
+summary: intisari singkat kisah dalam bahasa Indonesia (1-2 kalimat, sekitar 20-35 kata, maksimal 40 kata). Tulis dengan kalimat sendiri yang merangkum inti atau tema cerita secara umum; JANGAN menyalin kalimat dari teks asli dan JANGAN merinci detail atau kronologi lengkap.
 flags: pilih dari ["SARA", "info_pribadi", "kekerasan", "promosi"] hanya jika teks benar-benar
 mengandungnya (info_pribadi = nomor telepon, alamat rumah, atau data pribadi orang yang masih hidup), selain itu []."""
 
