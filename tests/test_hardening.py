@@ -329,19 +329,48 @@ def test_submission_size_and_draft_caps(client, tok):
     assert client.post("/api/submissions", headers=tok["u"], json=base).status_code == 429
 
 
+def _dari_ip(ip: str) -> TestClient:
+    # Tanpa "with": startup app (seed) tidak dijalankan ulang, database sudah disiapkan fixture client
+    return TestClient(app, client=(ip, 40000))
+
+
 def test_login_throttled_per_account(client):
     from app.routers import account
     account._login_fails.clear()
     client.post("/api/auth/register", json={"email": "tebak@contoh.id", "password": "katasandi-benar-1",
                                             "display_name": "Tebak"})
+    benar = {"email": "tebak@contoh.id", "password": "katasandi-benar-1"}
+    salah = {"email": "tebak@contoh.id", "password": "salah-salah"}
     for _ in range(account.LOGIN_FAIL_MAX):
-        assert client.post("/api/auth/login", json={"email": "tebak@contoh.id", "password": "salah-salah"}).status_code == 401
-    # Setelah batas, kata sandi yang benar pun ditolak sementara (penebak tidak bisa tahu kapan tebakannya benar)
-    assert client.post("/api/auth/login", json={"email": "tebak@contoh.id", "password": "katasandi-benar-1"}).status_code == 429
+        assert client.post("/api/auth/login", json=salah).status_code == 401
+    # Setelah batas, kata sandi yang benar pun ditolak sementara dari IP penebak
+    # (penebak tidak bisa tahu kapan tebakannya benar)
+    assert client.post("/api/auth/login", json=benar).status_code == 429
     # Akun lain tidak terpengaruh
     assert client.post("/api/auth/login", json={"email": "lain@contoh.id", "password": "x"}).status_code == 401
+    # Pemilik akun dari IP lain tetap bisa masuk: penebak tidak bisa mengunci akun orang lain
+    assert _dari_ip("203.0.113.7").post("/api/auth/login", json=benar).status_code == 200
     account._login_fails.clear()
-    assert client.post("/api/auth/login", json={"email": "tebak@contoh.id", "password": "katasandi-benar-1"}).status_code == 200
+    assert client.post("/api/auth/login", json=benar).status_code == 200
+
+
+def test_login_throttled_across_many_ips(client, monkeypatch):
+    """Penebak yang berganti-ganti IP tetap direm oleh batas per email."""
+    from app.routers import account
+    monkeypatch.setattr(account, "LOGIN_FAIL_MAX_EMAIL", 25)  # tiap tebakan = 1 hash kata sandi (lambat)
+    account._login_fails.clear()
+    client.post("/api/auth/register", json={"email": "sebar@contoh.id", "password": "katasandi-benar-2",
+                                            "display_name": "Sebar"})
+    salah = {"email": "sebar@contoh.id", "password": "salah-salah"}
+    per_ip = account.LOGIN_FAIL_MAX - 1  # tiap IP di bawah batas per IP
+    n_ip = -(-account.LOGIN_FAIL_MAX_EMAIL // per_ip)
+    for i in range(n_ip):
+        c = _dari_ip(f"198.51.100.{i + 1}")
+        for _ in range(per_ip):
+            c.post("/api/auth/login", json=salah)
+    assert _dari_ip("192.0.2.99").post("/api/auth/login", json={"email": "sebar@contoh.id",
+                                                               "password": "katasandi-benar-2"}).status_code == 429
+    account._login_fails.clear()
 
 
 BIG = 10 ** 30

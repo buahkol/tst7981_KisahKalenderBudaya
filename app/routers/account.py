@@ -2,7 +2,7 @@
 import threading
 import time
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..auth import current_user, hash_password, make_token, new_id, require_curator, verify_password
 from ..db import get_db, now_iso
@@ -34,41 +34,50 @@ def register(body: RegisterIn, conn=Depends(get_db, scope="function")):
             "user": _user_out(dict(conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()))}
 
 
-# Batas percobaan login gagal per email. nginx sudah membatasi per IP, tapi penebak kata sandi
-# yang memakai banyak IP (atau banyak orang di balik satu IP kampus) tetap bisa mencoba terus
-# pada satu akun. Disimpan di memori: cukup untuk 1 worker, dan hilang saat restart.
+# Batas percobaan login gagal. nginx sudah membatasi laju per IP, tapi itu tidak menghentikan
+# tebakan pelan-pelan pada satu akun. Dua lapis:
+# - per (email, IP): 10 gagal / 15 menit. Penebak dari satu IP diblok, pemilik akun dari IP lain
+#   tetap bisa masuk (dulu per email saja: siapa pun bisa mengunci akun kurator dengan 10 tebakan).
+# - per email dari semua IP: 100 gagal / 15 menit, rem untuk penebak yang memakai banyak IP.
+#   Untuk mengunci akun orang lain lewat lapis ini butuh 100 tebakan dari >= 10 IP berbeda.
+# Disimpan di memori: cukup untuk 1 worker, dan hilang saat restart.
 LOGIN_FAIL_MAX = 10
+LOGIN_FAIL_MAX_EMAIL = 100
 LOGIN_FAIL_WINDOW = 15 * 60
-_login_fails: dict[str, list[float]] = {}
+_login_fails: dict[tuple[str, str, str], list[float]] = {}
 _login_lock = threading.Lock()
 
 
-def _recent_fails(email: str, now: float) -> list[float]:
-    fails = [t for t in _login_fails.get(email, []) if now - t < LOGIN_FAIL_WINDOW]
+def _recent(key, now: float) -> list[float]:
+    fails = [t for t in _login_fails.get(key, []) if now - t < LOGIN_FAIL_WINDOW]
     if fails:
-        _login_fails[email] = fails
+        _login_fails[key] = fails
     else:
-        _login_fails.pop(email, None)
+        _login_fails.pop(key, None)
     return fails
 
 
 @router.post("/auth/login")
-def login(body: LoginIn, conn=Depends(get_db, scope="function")):
+def login(body: LoginIn, request: Request, conn=Depends(get_db, scope="function")):
     email = body.email.lower().strip()
+    ip = request.client.host if request.client else "-"
+    by_ip, by_email = ("ip", email, ip), ("email", email, "")
     now = time.monotonic()
     with _login_lock:
-        if len(_recent_fails(email, now)) >= LOGIN_FAIL_MAX:
-            raise HTTPException(429, "Terlalu banyak percobaan masuk untuk akun ini. Coba lagi 15 menit lagi.")
+        if len(_recent(by_ip, now)) >= LOGIN_FAIL_MAX or len(_recent(by_email, now)) >= LOGIN_FAIL_MAX_EMAIL:
+            raise HTTPException(429, "Terlalu banyak percobaan masuk yang gagal. Coba lagi 15 menit lagi.")
     row = conn.execute("SELECT * FROM users WHERE email=?", (email,)).fetchone()
     if not row or not verify_password(body.password, row["password_hash"]):
         with _login_lock:
-            _login_fails.setdefault(email, []).append(now)
-            if len(_login_fails) > 10000:  # jangan sampai memori habis oleh email acak
-                for k in list(_login_fails)[:5000]:
+            for k in (by_ip, by_email):
+                _login_fails.setdefault(k, []).append(now)
+            if len(_login_fails) > 20000:  # jangan sampai memori habis oleh email acak
+                for k in list(_login_fails)[:10000]:
                     _login_fails.pop(k, None)
         raise HTTPException(401, "Email atau kata sandi salah")
     with _login_lock:
-        _login_fails.pop(email, None)
+        # Hanya catatan IP ini yang dihapus: login benar dari satu IP tidak menghapus jejak penebak lain
+        _login_fails.pop(by_ip, None)
     return {"access_token": make_token(row["id"], row["role"]), "token_type": "bearer", "user": _user_out(dict(row))}
 
 
