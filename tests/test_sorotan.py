@@ -154,15 +154,14 @@ def test_cancel_and_expiry_release_slot(client, tok):
                        json={"sender_name": "Telat"}).status_code == 409
 
 
-def test_curator_cannot_verify_own_order(client, tok):
+def test_curator_cannot_order_sorotan(client, tok):
+    """Kurator yang memverifikasi pembayaran, jadi kurator tidak ikut memesan (SKENARIO-UJI R6)."""
     start = (date.today() + timedelta(days=5)).isoformat()
     ev = client.post("/api/events", headers=tok["c"], json={
         "region_code": "32.04.25", "name": "Acara Kurator", "start_date": start, "end_date": start,
         "lat": -7.0, "lon": 107.6, "location_text": "Aula", "setting": "indoor"}).json()
-    o = client.post(f"/api/events/{ev['id']}/sorotan-orders", headers=tok["c"], json={"weeks": 1}).json()
-    client.post(f"/api/sorotan-orders/{o['id']}/paid", headers=tok["c"], json={"sender_name": "Kurator"})
-    assert client.post(f"/api/sorotan-queue/{o['id']}/decision", headers=tok["c"],
-                       json={"decision": "approved"}).status_code == 403
+    r = client.post(f"/api/events/{ev['id']}/sorotan-orders", headers=tok["c"], json={"weeks": 1})
+    assert r.status_code == 403 and "Kurator" in r.json()["detail"]
 
 
 def test_sorotan_demo_seed(client):

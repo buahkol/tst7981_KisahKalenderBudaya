@@ -168,6 +168,8 @@ These appear inside multiple responses. `null` fields are always present unless 
   Commons (`scripts/commons_images.py`); clients must show `image_credit` + `image_license` and link
   to `image_page` wherever the photo is shown in full
 - Detail responses add: `body` (full text), `sources` (array), `related_story_ids` (array),
+  `related` (`[{id, title, type}]` for those ids that still exist: other versions of the same story,
+  linked by a curator in both directions and removed when either story is taken down),
   and `saved_by_me` when a valid user token is sent
 
 ### Event occurrence (`event_out`)
@@ -471,7 +473,9 @@ Other endpoints:
 - `GET /api/submissions?status=draft` → own submissions, newest first.
 - `GET /api/submissions/{sid}` → owner or curator, else `404`.
 - `PATCH /api/submissions/{sid}` → only when `draft` or `needs_revision`; resets to `draft`.
-- `POST /api/submissions/{sid}/submit` → validates and queues AI assist.
+- `POST /api/submissions/{sid}/submit` → validates and queues AI assist. Duplicate candidates are searched
+  in the database right away and stored as `ai_assist.duplicate_candidates`, before the AI job runs, so the
+  duplicate rule applies even while AI is queued, slow, or down.
 - `DELETE /api/submissions/{sid}` → only own `draft` (`409` otherwise).
 
 `submission_out` includes `status`, `ai_status` (`none|queued|running|done|failed`), `ai_assist`
@@ -490,8 +494,11 @@ Other endpoints:
   - `decision` ∈ `published | rejected | needs_revision`
   - `reason` **required** for reject / needs_revision
   - a curator cannot decide on their own submission (`403`)
-  - if AI flagged duplicates, publishing requires `duplicate_resolution.kind` = `distinct` or `linked`
-    (`duplicate` forces rejection); `linked` requires `story_id` of an existing published story
+  - if duplicate candidates exist, publishing requires `duplicate_resolution.kind` = `distinct` or `linked`
+    (`duplicate` forces rejection, so `reason` is then required); `linked` requires `story_id` of an
+    existing published story and links both stories to each other (`related_story_ids`). A submission that
+    entered review before candidates were stored at submit gets them computed here; the `422
+    duplicate_unresolved` response leaves them saved so the curator sees them after reloading
   - publishing creates the story, indexes it for FTS, bumps the author's `published_count`,
     and emits `StoryPublished`
 
@@ -543,7 +550,8 @@ Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, o
   so `max_weeks = ceil(days until event_end / 7)`, capped at 4; `0` when the event is over.
 - `POST /api/events/{id}/sorotan-orders` — body `{ weeks: 1..4 }`, at most `max_weeks` (`422`; `409` when
   the event is over). Only the event's proposer, only for a
-  `published` event (`409`); others get `403`. One running order per event (`409`), at most 3 running
+  `published` event (`409`); others get `403`. Curators cannot order Sorotan at all (`403`): they verify
+  the payments. One running order per event (`409`), at most 3 running
   orders per user (`429`). The response carries `amount = price_per_week × weeks + unique_code`
   (`unique_code` 1–999, unique among running orders) and `payment: { bank, account_number, account_name }`;
   the organizer must transfer that exact amount before `expires_at`.
@@ -551,14 +559,21 @@ Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, o
   count toward the 3-per-region limit, so a paid order is not refused because someone else took the slot.
   Extending an active Sorotan always fits. Unpaid orders expire after `SOROTAN_PAYMENT_HOURS` and release it.
 - `POST /api/sorotan-orders/{id}/paid` — body `{ sender_name (2..100), note? (≤300) }`, owner only, only
-  while `awaiting_payment`. Cancelling is only possible before this step.
+  while `awaiting_payment`. Cancelling is only possible before this step. Both stay possible while the
+  event is being re-reviewed or after its change was rejected (money may already have been sent).
+- Every order carries `event_name` and `event_status` (`published|in_review|rejected|deleted`).
+  `GET /api/me/sorotan-orders` is the only place an organizer still sees orders of a deleted event,
+  with the curator's `decision_note`.
 - `GET /api/sorotan-queue?status=awaiting_verification|awaiting_payment` (curator) — orders with event and
-  orderer details (`user_display`, `user_email`, `event_status`).
+  orderer details (`user_display`, `user_email`, `event_status`). Running orders of a non-deleted event
+  also carry `event_end` (end of the event's next occurrence) and `featured_until_if_approved` (where the
+  Sorotan would end if approved today), because the run starts at verification, not at ordering.
 - `POST /api/sorotan-queue/{id}/decision` (curator) — body `{ decision: "approved"|"rejected", reason? }`.
   `reason` is required when rejecting. Approving applies `weeks` exactly like `/feature` (extends an active
   Sorotan from its end) and stores the resulting `featured_until` on the order; the event must be
-  `published` (`409`, e.g. while an organizer edit is being re-reviewed). A curator cannot decide an order
-  they placed (`403`).
+  `published`. Otherwise `409` with a message per state: `in_review` (approve the event first),
+  `rejected` (wait for a resubmission or reject + refund), `deleted` (reject + refund). A curator cannot
+  decide an order they placed (`403`).
 - `GET /api/events/featured?limit=10` (public) — published events whose Sorotan is active, one entry per
   event with its nearest occurrence in the next 90 days, sorted by date. `GET /api/events` stays neutral:
   Sorotan only sets `featured: true` there and never changes its ordering.
