@@ -1263,7 +1263,7 @@
                     "kisah"
                 ],
                 "summary": "Vote Story",
-                "description": "Beri suara naik (1), turun (-1), atau cabut suara (0). Satu suara per pengguna per kisah;\nsuara baru menggantikan yang lama. Suara memengaruhi Euy Points penulis kisah.",
+                "description": "Beri suara naik (1), turun (-1), atau cabut suara (0). Satu suara per pengguna per kisah;\nsuara baru menggantikan yang lama. Suara memengaruhi Euy Points penulis kisah.\nAkun harus berumur minimal 14 hari (403 account_too_new) supaya akun palsu tidak langsung dipakai.",
                 "operationId": "vote_story_api_stories__story_id__vote_put",
                 "parameters": [
                     {

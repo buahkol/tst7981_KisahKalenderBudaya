@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..auth import current_user, hash_password, make_token, new_id, require_curator, verify_password
 from ..db import get_db, now_iso
-from ..domain import euy_points
+from ..domain import can_vote, euy_points, vote_allowed_from
 from ..schemas import LoginIn, PasswordChangeIn, ProfilPatch, RegisterIn, story_out
 
 router = APIRouter(prefix="/api", tags=["akun"])
@@ -16,6 +16,7 @@ def _user_out(u: dict, conn=None) -> dict:
     out = {k: u[k] for k in ("id", "email", "display_name", "role", "home_region_code", "published_count")}
     if conn is not None:
         out.update(euy_points(conn, u["id"]))
+        out.update(can_vote=can_vote(u["created_at"]), vote_allowed_from=vote_allowed_from(u["created_at"]))
     return out
 
 

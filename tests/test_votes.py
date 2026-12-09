@@ -2,6 +2,9 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from datetime import datetime, timedelta, timezone
+
+from app.db import tx
 from app.domain import trust_level
 from app.main import app
 
@@ -20,10 +23,18 @@ def client():
         yield c
 
 
-def daftar(client, email, nama):
+def daftar(client, email, nama, umur_hari=30):
     r = client.post("/api/auth/register", json={"email": email, "password": "rahasia-uji-1", "display_name": nama})
     assert r.status_code == 201, r.text
+    if umur_hari:  # mundurkan tanggal daftar supaya akun boleh memberi suara
+        set_umur(email, timedelta(days=umur_hari))
     return r.json()
+
+
+def set_umur(email, umur):
+    t = (datetime.now(timezone.utc) - umur).replace(microsecond=0).isoformat()
+    with tx() as conn:
+        conn.execute("UPDATE users SET created_at=? WHERE email=?", (t, email))
 
 
 @pytest.fixture(scope="module")
@@ -95,6 +106,27 @@ def test_vote_rules(client, ctx):
     assert client.put("/api/stories/sty_tidakada/vote", headers=auth(ctx["p1"]), json={"value": 1}).status_code == 404
     assert client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p1"]), json={"value": 2}).status_code == 422
     assert client.get("/api/users/usr_tidakada").status_code == 404
+
+
+def test_new_account_cannot_vote(client, ctx):
+    baru = daftar(client, "baru-suara@test.id", "Akun Baru", umur_hari=0)
+    me = client.get("/api/me", headers=auth(baru["access_token"])).json()
+    assert me["can_vote"] is False
+    sisa = datetime.fromisoformat(me["vote_allowed_from"]) - datetime.now(timezone.utc)
+    assert timedelta(days=13) < sisa <= timedelta(days=14)
+    r = client.put(f"/api/stories/{ctx['story_id']}/vote", headers=auth(baru["access_token"]), json={"value": 1})
+    assert r.status_code == 403 and r.json()["detail"]["code"] == "account_too_new"
+    # mencabut suara (yang memang tidak ada) tetap boleh
+    r = client.put(f"/api/stories/{ctx['story_id']}/vote", headers=auth(baru["access_token"]), json={"value": 0})
+    assert r.status_code == 200
+    # 13 hari belum cukup, 14 hari cukup
+    set_umur("baru-suara@test.id", timedelta(days=13))
+    assert client.put(f"/api/stories/{ctx['story_id']}/vote", headers=auth(baru["access_token"]),
+                      json={"value": 1}).status_code == 403
+    set_umur("baru-suara@test.id", timedelta(days=14, minutes=1))
+    r = client.put(f"/api/stories/{ctx['story_id']}/vote", headers=auth(baru["access_token"]), json={"value": 1})
+    assert r.status_code == 200, r.text
+    client.put(f"/api/stories/{ctx['story_id']}/vote", headers=auth(baru["access_token"]), json={"value": 0})
 
 
 def test_takedown_removes_points(client, ctx):

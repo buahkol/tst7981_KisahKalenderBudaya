@@ -110,6 +110,7 @@ def recompute_popularity(conn, story_id: str | None = None) -> None:
 
 # ---------- Suara & Euy Points ----------
 VOTE_VALUES = {-1, 0, 1}  # 0 = cabut suara
+VOTE_MIN_ACCOUNT_DAYS = 14  # akun baru belum boleh memberi suara, supaya akun palsu tidak bisa langsung dipakai
 EUY_PER_STORY = 10        # tiap kisah yang terbit (lolos kurasi) bernilai 10 poin
 # Tingkat kepercayaan: (poin minimal, nama). Urut naik.
 TRUST_LEVELS = [
@@ -129,6 +130,28 @@ def recount_votes(conn, story_id: str) -> None:
             WHERE id = ?""",
         (story_id,),
     )
+
+
+def vote_allowed_from(created_at: str) -> str:
+    """Waktu (ISO, UTC) akun mulai boleh memberi suara."""
+    t = datetime.fromisoformat(created_at)
+    if t.tzinfo is None:  # jaga-jaga untuk data lama tanpa zona waktu: anggap UTC
+        t = t.replace(tzinfo=timezone.utc)
+    return (t + timedelta(days=VOTE_MIN_ACCOUNT_DAYS)).isoformat()
+
+
+def can_vote(created_at: str, now: datetime | None = None) -> bool:
+    now = now or datetime.now(timezone.utc)
+    return datetime.fromisoformat(vote_allowed_from(created_at)) <= now
+
+
+def check_can_vote(user: dict) -> None:
+    if not can_vote(user["created_at"]):
+        raise HTTPException(403, {
+            "code": "account_too_new",
+            "message": f"Akun baru bisa memberi suara setelah berumur {VOTE_MIN_ACCOUNT_DAYS} hari",
+            "vote_allowed_from": vote_allowed_from(user["created_at"]),
+        })
 
 
 def trust_level(points: int) -> dict:

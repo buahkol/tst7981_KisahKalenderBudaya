@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..auth import current_user, optional_user, require_curator
 from ..db import emit, get_db, now_iso
-from ..domain import bbox, haversine_km, recompute_popularity, recount_votes
+from ..domain import bbox, haversine_km, recompute_popularity, recount_votes, check_can_vote
 from ..schemas import TakedownIn, VoteIn, story_out
 
 router = APIRouter(prefix="/api/stories", tags=["kisah"])
@@ -131,12 +131,15 @@ def get_story(story_id: str, request: Request, count_read: bool = True,
 @router.put("/{story_id}/vote")
 def vote_story(story_id: str, body: VoteIn, user=Depends(current_user), conn=Depends(get_db, scope="function")):
     """Beri suara naik (1), turun (-1), atau cabut suara (0). Satu suara per pengguna per kisah;
-    suara baru menggantikan yang lama. Suara memengaruhi Euy Points penulis kisah."""
+    suara baru menggantikan yang lama. Suara memengaruhi Euy Points penulis kisah.
+    Akun harus berumur minimal 14 hari (403 account_too_new) supaya akun palsu tidak langsung dipakai."""
     row = conn.execute("SELECT author_id FROM stories WHERE id=?", (story_id,)).fetchone()
     if not row:
         raise HTTPException(404, "Kisah tidak ditemukan")
     if row["author_id"] == user["id"]:
         raise HTTPException(403, "Tidak bisa memberi suara pada kisah sendiri")
+    if body.value != 0:  # mencabut suara selalu boleh
+        check_can_vote(user)
     if body.value == 0:
         conn.execute("DELETE FROM story_votes WHERE user_id=? AND story_id=?", (user["id"], story_id))
     else:

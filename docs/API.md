@@ -424,7 +424,8 @@ teams reading data do **not** need them, but they are documented for completenes
 `POST /api/auth/login` — body `{ email, password }` → `{ access_token, token_type, user }`, `401` on bad credentials.
 
 `user` = `{ id, email, display_name, role, home_region_code, published_count, euy_points, trust,
-published_stories, upvotes_received, downvotes_received }` — see 6.6 for `euy_points` and `trust`.
+published_stories, upvotes_received, downvotes_received, can_vote, vote_allowed_from }` — see 6.6
+for `euy_points`, `trust`, and the 14-day voting rule.
 
 ### 6.2 Profile and saved stories
 
@@ -445,6 +446,8 @@ published_stories, upvotes_received, downvotes_received }` — see 6.6 for `euy_
 - `PUT /api/stories/{id}/vote` body `{ value: 1 | -1 | 0 }` (`0` clears the vote) →
   `{ story_id, my_vote, upvotes, downvotes, score }`. One vote per user per story; a new vote replaces
   the old one. `403` on your own story, `404` if the story is missing, `422` for any other value.
+  The account must be at least **14 days old** to vote: otherwise `403` with
+  `detail = { code: "account_too_new", message, vote_allowed_from }`. Clearing a vote (`0`) is always allowed.
 - `GET /api/users/{user_id}` (public, no email) →
   `{ id, display_name, role, home_region_code, joined_at, euy_points, trust, published_stories,
   upvotes_received, downvotes_received, stories: [Story, ...] }` (latest 20 published stories).
