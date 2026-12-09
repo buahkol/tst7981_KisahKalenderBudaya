@@ -127,6 +127,9 @@ Common codes: `400` bad request, `401` missing/invalid token, `403` not owner / 
 | 45 | POST | `/api/sorotan-queue/{order_id}/decision` | curator | approve (activates Sorotan) / reject an order |
 | 46 | PATCH | `/api/me` | user | edit own display name / home region code |
 | 47 | POST | `/api/me/password` | user | change own password (requires the old one) |
+| 48 | PUT | `/api/stories/{story_id}/vote` | user | upvote / downvote / clear vote (not on own story) |
+| 49 | GET | `/api/users/{user_id}` | public | public author profile: Euy Points, trust level, stories |
+| 50 | GET | `/api/users/top` | public | top authors by Euy Points (`limit` 1–50, default 10) |
 
 ---
 
@@ -145,11 +148,15 @@ These appear inside multiple responses. `null` fields are always present unless 
   "title": "Sangkuriang dan Lahirnya Tangkuban Parahu",
   "summary": "Menurut legenda Sunda, Sangkuriang adalah putra Dayang Sumbi ...",
   "origin": "seed_ai",
+  "author_id": null,
   "author_display": "Tim Kurator",
   "local_label": false,
   "read_count_7d": 12,
   "save_count": 3,
   "popularity": 21,
+  "upvotes": 5,
+  "downvotes": 1,
+  "score": 4,
   "published_at": "2025-11-22T21:59:00+00:00",
   "image_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/.../800px-Gua_Pawon.jpg",
   "image_credit": "Nama pembuat",
@@ -163,6 +170,10 @@ These appear inside multiple responses. `null` fields are always present unless 
 - `location` is `null` when the story has no point
 - `local_label`: `true` when the story's cultural region equals the author's home cultural region
   (used as a "by a local" badge)
+- `author_id` is the contributor's user id (open `/api/users/{author_id}` for their Euy Points);
+  `null` for seed stories
+- `upvotes` / `downvotes` are reader votes; `score = upvotes − downvotes`. They feed the author's
+  Euy Points, not `popularity`
 - `read_count_7d` and `save_count` feed `popularity = read_count_7d + 3 × save_count`
 - `image_*` are `null` when a story has no photo. Seed-story photos are free files from Wikimedia
   Commons (`scripts/commons_images.py`); clients must show `image_credit` + `image_license` and link
@@ -170,7 +181,7 @@ These appear inside multiple responses. `null` fields are always present unless 
 - Detail responses add: `body` (full text), `sources` (array), `related_story_ids` (array),
   `related` (`[{id, title, type}]` for those ids that still exist: other versions of the same story,
   linked by a curator in both directions and removed when either story is taken down),
-  and `saved_by_me` when a valid user token is sent
+  and `saved_by_me` + `my_vote` (`1 | -1 | 0`) when a valid user token is sent
 
 ### Event occurrence (`event_out`)
 
@@ -264,7 +275,9 @@ Liveness + dataset counters. Useful for uptime checks and "is AI available" stat
 | `cultural_region` | string | – | cultural region id, e.g. `reg_bandung_kota` |
 | `type` | string | – | `legenda\|sejarah\|tradisi\|kuliner` |
 | `q` | string | – | full-text search (SQLite FTS5); words are AND-ed |
-| `sort` | `popular\|newest` | `popular` | popularity desc, then newest; or newest only |
+| `origin` | `community\|seed` | – | community submissions only, or seed stories only |
+| `local_only` | bool | `false` | only stories with `local_label = true` |
+| `sort` | `popular\|newest\|top` | `popular` | popularity desc, then newest; newest only; or `score` desc |
 | `limit` | int 1–100 | 20 | page size |
 | `offset` | int ≥0 | 0 | page offset |
 
@@ -318,7 +331,7 @@ curl "$BASE/api/stories/nearby?lat=-6.9175&lon=107.6093&radius_km=2"
 |---|---|---|---|
 | `count_read` | bool | `true` | increment the 7-day read counter (affects `popularity`) |
 
-Send `Authorization: Bearer <token>` to also get `saved_by_me`.
+Send `Authorization: Bearer <token>` to also get `saved_by_me` and `my_vote`.
 
 > A reader (logged-in user, otherwise client IP) is counted at most once per story per day.
 >
@@ -415,7 +428,9 @@ teams reading data do **not** need them, but they are documented for completenes
 
 `POST /api/auth/login` — body `{ email, password }` → `{ access_token, token_type, user }`, `401` on bad credentials.
 
-`user` = `{ id, email, display_name, role, home_region_code, published_count }`.
+`user` = `{ id, email, display_name, role, home_region_code, published_count, euy_points, trust,
+published_stories, upvotes_received, downvotes_received, can_vote, vote_allowed_from }` — see 6.6
+for `euy_points`, `trust`, and the 14-day voting rule.
 
 ### 6.2 Profile and saved stories
 
@@ -431,6 +446,24 @@ teams reading data do **not** need them, but they are documented for completenes
 - `GET /api/me/saved` → `{ items: [ { ...Story, saved_at } ] }`.
 - `POST /api/stories/{id}/save` → `{ story_id, saved: true }` (idempotent), `404` if story missing.
 - `DELETE /api/stories/{id}/save` → `{ story_id, saved: false }`.
+
+### 6.6 Votes and Euy Points
+
+- `PUT /api/stories/{id}/vote` body `{ value: 1 | -1 | 0 }` (`0` clears the vote) →
+  `{ story_id, my_vote, upvotes, downvotes, score }`. One vote per user per story; a new vote replaces
+  the old one. `403` on your own story, `404` if the story is missing, `422` for any other value.
+  The account must be at least **14 days old** to vote: otherwise `403` with
+  `detail = { code: "account_too_new", message, vote_allowed_from }`. Clearing a vote (`0`) is always allowed.
+- `GET /api/users/{user_id}` (public, no email) →
+  `{ id, display_name, role, home_region_code, joined_at, euy_points, trust, published_stories,
+  upvotes_received, downvotes_received, stories: [Story, ...] }` (latest 20 published stories).
+- `GET /api/users/top?limit=10` (public) → `{ items: [ { id, display_name, role, euy_points, trust,
+  published_stories } ] }`, authors with at least one published story, highest Euy Points first.
+- **Euy Points** = 10 × published stories + Σ(upvotes − downvotes) over those stories. Computed from
+  the stories that are currently published, so a takedown removes the story's points and votes.
+  Submissions that are not published earn nothing.
+- `trust` = `{ level, name, next_at }`, from Euy Points: `0` Pendatang (1), `10` Warga (2),
+  `50` Penutur (3), `150` Penjaga Kisah (4), `400` Sesepuh (5). `next_at` is `null` at the top level.
 
 ### 6.3 Submissions (contribution flow)
 
@@ -632,6 +665,7 @@ Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, o
 
 - **Popularity** = reads in the last 7 rolling days + 3 × saves. Recomputed hourly and on read/save.
   Do not treat it as an all-time view count.
+- **Euy Points** (trust of an author) = 10 × published stories + net votes on them; see 6.6.
 - **Local label** (`local_label`) means the story's cultural region matches the contributor's home
   cultural region — a provenance signal, not a verification badge.
 - **Annual events** are projected; `date_confirmed=false` until a curator updates the year's dates.

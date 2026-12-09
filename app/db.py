@@ -55,6 +55,13 @@ CREATE TABLE IF NOT EXISTS saved_stories (
   user_id TEXT NOT NULL, story_id TEXT NOT NULL, saved_at TEXT NOT NULL,
   PRIMARY KEY (user_id, story_id)
 );
+-- Suara pembaca (naik/turun) untuk kisah. Satu suara per pengguna per kisah; dasar Euy Points penulis.
+CREATE TABLE IF NOT EXISTS story_votes (
+  user_id TEXT NOT NULL REFERENCES users(id), story_id TEXT NOT NULL,
+  value INTEGER NOT NULL CHECK (value IN (-1, 1)), voted_at TEXT NOT NULL,
+  PRIMARY KEY (user_id, story_id)
+);
+CREATE INDEX IF NOT EXISTS ix_vote_story ON story_votes(story_id);
 CREATE TABLE IF NOT EXISTS cultural_events (
   id TEXT PRIMARY KEY, region_code TEXT NOT NULL REFERENCES region_codes(code),
   name TEXT NOT NULL, description TEXT, start_date TEXT NOT NULL, end_date TEXT NOT NULL,
@@ -172,6 +179,9 @@ MIGRATIONS = {
         ("image_credit", "TEXT"),
         ("image_license", "TEXT"),
         ("image_page", "TEXT"),
+        # Suara pembaca, dihitung ulang dari story_votes setiap ada suara baru.
+        ("upvotes", "INTEGER NOT NULL DEFAULT 0"),
+        ("downvotes", "INTEGER NOT NULL DEFAULT 0"),
     ],
 }
 

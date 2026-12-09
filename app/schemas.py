@@ -168,6 +168,10 @@ class TakedownIn(Masukan):
     reason: str = Field(min_length=3, max_length=1000)
 
 
+class VoteIn(Masukan):
+    value: Literal[-1, 0, 1] = Field(description="1 = suara naik, -1 = suara turun, 0 = cabut suara")
+
+
 class DecisionIn(Masukan):
     decision: Literal["published", "rejected", "needs_revision"]
     reason: str = Field("", max_length=1000)
@@ -267,7 +271,8 @@ def story_out(r, full: bool = True) -> dict:
     d = {
         "id": r["id"], "region_code": r["region_code"], "location": _loc(r), "type": r["type"],
         "title": r["title"], "summary": r["summary"], "origin": r["origin"],
-        "author_display": r["author_display"], "local_label": bool(r["local_label"]),
+        "author_id": r["author_id"], "author_display": r["author_display"], "local_label": bool(r["local_label"]),
+        "upvotes": r["upvotes"], "downvotes": r["downvotes"], "score": r["upvotes"] - r["downvotes"],
         "read_count_7d": r["read_count_7d"], "save_count": r["save_count"],
         "popularity": r["popularity"], "published_at": r["published_at"],
         "image_url": r["image_url"], "image_credit": r["image_credit"],

@@ -292,6 +292,91 @@
                 }
             }
         },
+        "/api/users/top": {
+            "get": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Top Users",
+                "description": "Penulis dengan Euy Points tertinggi, untuk daftar \"Penulis teratas\". Publik, tanpa email.",
+                "operationId": "top_users_api_users_top_get",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 50,
+                            "minimum": 1,
+                            "default": 10,
+                            "title": "Limit"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/users/{user_id}": {
+            "get": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Public Profile",
+                "description": "Profil publik penulis: Euy Points dan tingkat kepercayaan, supaya pembaca bisa memastikan\nseberapa dipercaya penulis sebuah kisah. Tanpa email. Publik, tanpa token.",
+                "operationId": "public_profile_api_users__user_id__get",
+                "parameters": [
+                    {
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "User Id"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/users/{user_id}/role": {
             "post": {
                 "tags": [
@@ -963,15 +1048,48 @@
                         "description": "pencarian teks (FTS5)"
                     },
                     {
+                        "name": "origin",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "pattern": "^(community|seed)$"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "community = tulisan warga, seed = kisah awal dari tim",
+                            "title": "Origin"
+                        },
+                        "description": "community = tulisan warga, seed = kisah awal dari tim"
+                    },
+                    {
+                        "name": "local_only",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean",
+                            "description": "hanya kisah berlabel warga lokal",
+                            "default": false,
+                            "title": "Local Only"
+                        },
+                        "description": "hanya kisah berlabel warga lokal"
+                    },
+                    {
                         "name": "sort",
                         "in": "query",
                         "required": false,
                         "schema": {
                             "type": "string",
-                            "pattern": "^(popular|newest)$",
+                            "pattern": "^(popular|newest|top)$",
+                            "description": "popular = skor populer, newest = terbaru, top = suara naik dikurangi turun",
                             "default": "popular",
                             "title": "Sort"
-                        }
+                        },
+                        "description": "popular = skor populer, newest = terbaru, top = suara naik dikurangi turun"
                     },
                     {
                         "name": "limit",
@@ -1197,6 +1315,73 @@
                         }
                     }
                 ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/stories/{story_id}/vote": {
+            "put": {
+                "tags": [
+                    "kisah"
+                ],
+                "summary": "Vote Story",
+                "description": "Beri suara naik (1), turun (-1), atau cabut suara (0). Satu suara per pengguna per kisah;\nsuara baru menggantikan yang lama. Suara memengaruhi Euy Points penulis kisah.\nAkun harus berumur minimal 14 hari (403 account_too_new) supaya akun palsu tidak langsung dipakai.",
+                "operationId": "vote_story_api_stories__story_id__vote_put",
+                "parameters": [
+                    {
+                        "name": "story_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Story Id"
+                        }
+                    },
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/VoteIn"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "200": {
                         "description": "Successful Response",
@@ -3745,6 +3930,25 @@
                     "type"
                 ],
                 "title": "ValidationError"
+            },
+            "VoteIn": {
+                "properties": {
+                    "value": {
+                        "type": "integer",
+                        "enum": [
+                            -1,
+                            0,
+                            1
+                        ],
+                        "title": "Value",
+                        "description": "1 = suara naik, -1 = suara turun, 0 = cabut suara"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "value"
+                ],
+                "title": "VoteIn"
             }
         }
     }
