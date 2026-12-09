@@ -151,6 +151,13 @@ MIGRATIONS = {
         # Foto acara (URL https, opsional): latar kartu Sorotan dan sampul Detail Acara.
         ("image_url", "TEXT"),
     ],
+    "stories": [
+        # Foto kisah: kisah seed memakai berkas bebas Wikimedia Commons, wajib disertai kredit & lisensi.
+        ("image_url", "TEXT"),
+        ("image_credit", "TEXT"),
+        ("image_license", "TEXT"),
+        ("image_page", "TEXT"),
+    ],
 }
 
 

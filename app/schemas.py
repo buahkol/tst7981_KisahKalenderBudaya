@@ -219,6 +219,8 @@ def story_out(r, full: bool = True) -> dict:
         "author_display": r["author_display"], "local_label": bool(r["local_label"]),
         "read_count_7d": r["read_count_7d"], "save_count": r["save_count"],
         "popularity": r["popularity"], "published_at": r["published_at"],
+        "image_url": r["image_url"], "image_credit": r["image_credit"],
+        "image_license": r["image_license"], "image_page": r["image_page"],
     }
     if full:
         d.update(body=r["body"], sources=json.loads(r["sources"]),

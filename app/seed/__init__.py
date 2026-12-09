@@ -9,6 +9,7 @@ from ..domain import FEATURE_MAX_PER_REGION, feature_until, truncate_words
 
 HERE = Path(__file__).parent
 SEED_AUTHOR = "Tim Kisah & Kalender Budaya (disusun dari Wikipedia)"
+IMAGE_FIELDS = ("image_url", "image_credit", "image_license", "image_page")
 log = logging.getLogger("kkb.seed")
 
 
@@ -32,10 +33,11 @@ def load_seed() -> None:
         def add_story(s):
             cur = conn.execute(
                 "INSERT OR IGNORE INTO stories(id,region_code,lat,lon,type,title,body,summary,sources,origin,"
-                "author_display,published_at) VALUES (?,?,?,?,?,?,?,?,?, 'seed_ai', ?, ?)",
+                "author_display,published_at,image_url,image_credit,image_license,image_page) "
+                "VALUES (?,?,?,?,?,?,?,?,?, 'seed_ai', ?,?,?,?,?,?)",
                 (s["id"], s["region_code"], s["lat"], s["lon"], s["type"], s["title"], s["body"],
                  s.get("summary") or truncate_words(s["body"]), json.dumps(s["sources"], ensure_ascii=False),
-                 SEED_AUTHOR, ts),
+                 SEED_AUTHOR, ts, *(s.get(k) for k in IMAGE_FIELDS)),
             )
             if cur.rowcount:
                 conn.execute("INSERT INTO stories_fts(story_id,title,body) VALUES (?,?,?)",
@@ -45,16 +47,17 @@ def load_seed() -> None:
         def add_event(e):
             return conn.execute(
                 "INSERT OR IGNORE INTO cultural_events(id,region_code,name,description,start_date,end_date,lat,lon,"
-                "location_text,setting,expected_attendance,recurrence,source_url,updated_at) VALUES "
+                "location_text,setting,expected_attendance,recurrence,source_url,image_url,updated_at) VALUES "
                 "(:id,:region_code,:name,:description,:start_date,:end_date,:lat,:lon,:location_text,:setting,"
-                ":expected_attendance,:recurrence,:source_url,:updated_at)", {**e, "updated_at": ts},
+                ":expected_attendance,:recurrence,:source_url,:image_url,:updated_at)",
+                {**e, "image_url": e.get("image_url"), "updated_at": ts},
             ).rowcount
 
         for name, add in (("stories.json", add_story), ("events.json", add_event)):
             n = _apply(conn, _load(name), add)
             if n:
                 log.info("Seed %s: %d baru", name, n)
-
+        _backfill_images(conn)
 
     if settings.seed_sorotan:
         load_sorotan_demo()
@@ -69,6 +72,19 @@ def _apply(conn, items, add) -> int:
         added += add(it) or 0
         conn.execute("INSERT INTO seed_applied(id) VALUES (?)", (it["id"],))
     return added
+
+
+def _backfill_images(conn) -> None:
+    """Kisah seed yang dimuat sebelum ada kolom foto: isi fotonya dari stories.json (hanya yang masih kosong)."""
+    n = 0
+    for s in _load("stories.json"):
+        if s.get("image_url"):
+            n += conn.execute(
+                "UPDATE stories SET image_url=?, image_credit=?, image_license=?, image_page=? "
+                "WHERE id=? AND origin='seed_ai' AND image_url IS NULL",
+                (*(s.get(k) for k in IMAGE_FIELDS), s["id"])).rowcount
+    if n:
+        log.info("Foto kisah seed diisi: %d", n)
 
 
 def _backfill_legacy(conn) -> None:

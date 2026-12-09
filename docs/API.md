@@ -148,7 +148,11 @@ These appear inside multiple responses. `null` fields are always present unless 
   "read_count_7d": 12,
   "save_count": 3,
   "popularity": 21,
-  "published_at": "2025-11-22T21:59:00+00:00"
+  "published_at": "2025-11-22T21:59:00+00:00",
+  "image_url": "https://upload.wikimedia.org/wikipedia/commons/thumb/.../800px-Gua_Pawon.jpg",
+  "image_credit": "Nama pembuat",
+  "image_license": "CC BY-SA 4.0",
+  "image_page": "https://commons.wikimedia.org/wiki/File:Gua_Pawon.jpg"
 }
 ```
 
@@ -158,6 +162,9 @@ These appear inside multiple responses. `null` fields are always present unless 
 - `local_label`: `true` when the story's cultural region equals the author's home cultural region
   (used as a "by a local" badge)
 - `read_count_7d` and `save_count` feed `popularity = read_count_7d + 3 × save_count`
+- `image_*` are `null` when a story has no photo. Seed-story photos are free files from Wikimedia
+  Commons (`scripts/commons_images.py`); clients must show `image_credit` + `image_license` and link
+  to `image_page` wherever the photo is shown in full
 - Detail responses add: `body` (full text), `sources` (array), `related_story_ids` (array),
   and `saved_by_me` when a valid user token is sent
 
@@ -177,6 +184,7 @@ These appear inside multiple responses. `null` fields are always present unless 
   "expected_attendance": 5000,
   "recurrence": "annual",
   "source_url": "https://...",
+  "image_url": "https://...",
   "updated_at": "2026-01-10T08:00:00+00:00",
   "date_confirmed": false,
   "featured": false
@@ -475,9 +483,9 @@ Other endpoints:
   proposed it may edit their own event; if it was `published` or `rejected` it goes back to
   `in_review` (hidden from the calendar, counts toward the 5 pending limit) and a published one emits
   `EventUnpublished`. Others get `403` (published) or `404` (not published).
-- Event validation: `source_url` must be `http(s)://`; years 2000–2100; duration at most 90 days.
-  In `PATCH`, sending `null` for a required field returns `422` (only `description`/`source_url`
-  can be cleared).
+- Event validation: `source_url` must be `http(s)://`; `image_url` (optional photo) must be `https://`; years 2000–2100; duration at most 90 days.
+  In `PATCH`, sending `null` for a required field returns `422` (only `description`/`source_url`/
+  `image_url` can be cleared).
 
 ### 6.5 Event listing by organizers (Sorotan)
 

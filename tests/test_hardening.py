@@ -423,3 +423,22 @@ def test_deeply_nested_json_is_not_500(client):
     # jsonable_encoder dulu kehabisan rekursi saat menyalin input bersarang ke pesan 422
     body = '{"email": ' + "[" * 5000 + "]" * 5000 + "}"
     assert _raw(client, "POST", "/api/auth/login", body).status_code in (400, 422)
+
+
+def test_seed_story_images_backfilled_on_old_db(client):
+    """Database di STB sudah berisi kisah seed tanpa foto: restart mengisi fotonya, tanpa menimpa foto yang ada."""
+    import json
+    from pathlib import Path
+    from app.seed import load_seed
+    seeds = json.loads((Path(__file__).parent.parent / "app" / "seed" / "stories.json").read_text(encoding="utf-8"))
+    s = next((x for x in seeds if x.get("image_url") and x["id"] != "sty_wf3c84d0d"), None)
+    if s is None:
+        pytest.skip("stories.json belum berisi foto")
+    with tx() as conn:
+        conn.execute("UPDATE stories SET image_url=NULL, image_credit=NULL, image_license=NULL, image_page=NULL "
+                     "WHERE id=?", (s["id"],))
+    assert client.get(f"/api/stories/{s['id']}").json()["image_url"] is None
+    load_seed()
+    got = client.get(f"/api/stories/{s['id']}").json()
+    assert (got["image_url"], got["image_credit"], got["image_license"]) == \
+        (s["image_url"], s["image_credit"], s["image_license"])

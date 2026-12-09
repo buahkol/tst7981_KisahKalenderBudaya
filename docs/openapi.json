@@ -877,6 +877,7 @@
                         "required": false,
                         "schema": {
                             "type": "integer",
+                            "maximum": 1000000,
                             "minimum": 0,
                             "default": 0,
                             "title": "Offset"
@@ -975,6 +976,8 @@
                         "required": true,
                         "schema": {
                             "type": "number",
+                            "maximum": 90,
+                            "minimum": -90,
                             "title": "Lat"
                         }
                     },
@@ -984,6 +987,8 @@
                         "required": true,
                         "schema": {
                             "type": "number",
+                            "maximum": 180,
+                            "minimum": -180,
                             "title": "Lon"
                         }
                     },
@@ -1362,7 +1367,9 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "number"
+                                    "type": "number",
+                                    "maximum": 90,
+                                    "minimum": -90
                                 },
                                 {
                                     "type": "null"
@@ -1378,7 +1385,9 @@
                         "schema": {
                             "anyOf": [
                                 {
-                                    "type": "number"
+                                    "type": "number",
+                                    "maximum": 180,
+                                    "minimum": -180
                                 },
                                 {
                                     "type": "null"
@@ -1413,6 +1422,7 @@
                             "anyOf": [
                                 {
                                     "type": "integer",
+                                    "maximum": 10000000,
                                     "minimum": 0
                                 },
                                 {
@@ -2104,6 +2114,8 @@
                         "required": false,
                         "schema": {
                             "type": "integer",
+                            "maximum": 4611686018427387904,
+                            "minimum": 0,
                             "default": 0,
                             "title": "Since"
                         }
@@ -2765,6 +2777,7 @@
                         "anyOf": [
                             {
                                 "type": "integer",
+                                "maximum": 10000000.0,
                                 "minimum": 0.0
                             },
                             {
@@ -2836,6 +2849,7 @@
                     },
                     "expected_attendance": {
                         "type": "integer",
+                        "maximum": 10000000.0,
                         "minimum": 0.0,
                         "title": "Expected Attendance",
                         "default": 0
@@ -2860,6 +2874,18 @@
                             }
                         ],
                         "title": "Source Url"
+                    },
+                    "image_url": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 500
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Url"
                     }
                 },
                 "type": "object",
@@ -2989,6 +3015,7 @@
                         "anyOf": [
                             {
                                 "type": "integer",
+                                "maximum": 10000000.0,
                                 "minimum": 0.0
                             },
                             {
@@ -3023,6 +3050,18 @@
                             }
                         ],
                         "title": "Source Url"
+                    },
+                    "image_url": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 500
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Image Url"
                     }
                 },
                 "type": "object",
@@ -3178,7 +3217,8 @@
                     "license": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 100
                             },
                             {
                                 "type": "null"
@@ -3189,7 +3229,8 @@
                     "retrieved_at": {
                         "anyOf": [
                             {
-                                "type": "string"
+                                "type": "string",
+                                "maxLength": 40
                             },
                             {
                                 "type": "null"
@@ -3258,6 +3299,7 @@
                             "$ref": "#/components/schemas/SourceIn"
                         },
                         "type": "array",
+                        "maxItems": 10,
                         "title": "Sources",
                         "default": []
                     },
@@ -3358,7 +3400,8 @@
                                 "items": {
                                     "$ref": "#/components/schemas/SourceIn"
                                 },
-                                "type": "array"
+                                "type": "array",
+                                "maxItems": 10
                             },
                             {
                                 "type": "null"
