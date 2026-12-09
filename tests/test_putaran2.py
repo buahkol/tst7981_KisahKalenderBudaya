@@ -189,3 +189,12 @@ def test_linked_versions_are_two_way_and_cleaned_on_takedown(client, kurator):
 
     client.post(f"/api/stories/{new_id}/takedown", headers=kurator, json={"reason": "uji"})
     assert new_id not in get(full["id"])["related_story_ids"]
+
+
+def test_duplicate_choice_keeps_needs_revision(client, kurator):
+    full, body = _copy_of_published(client)
+    sub = client.post("/api/submissions", params={"submit": "true"}, headers=_user(client), json=body).json()
+    r = client.post(f"/api/review-queue/{sub['id']}/decision", headers=kurator, json={
+        "decision": "needs_revision", "reason": "Tambahkan bagian yang belum ada di kisah terbit",
+        "duplicate_resolution": {"kind": "duplicate", "story_id": full["id"]}})
+    assert r.status_code == 200 and r.json()["status"] == "needs_revision"

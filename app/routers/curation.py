@@ -164,8 +164,10 @@ def decide(sid: str, body: DecisionIn, curator=Depends(require_curator), conn=De
             sub = _get_sub(conn, sid)
     res = body.duplicate_resolution.model_dump() if body.duplicate_resolution else None
     decision = body.decision
-    if res and res["kind"] == "duplicate":
-        decision = "rejected"  # kiriman duplikat tidak diterbitkan
+    if res and res["kind"] == "duplicate" and decision == "published":
+        # Kiriman duplikat tidak diterbitkan. Minta revisi tetap minta revisi: dulu pilihan duplikat
+        # mengubah keputusan apa pun menjadi tolak, termasuk "Minta revisi".
+        decision = "rejected"
     curation_check(sub, curator, decision, res)
     if decision == "published" and res and res["kind"] == "linked":
         if not res.get("story_id") or not conn.execute(
