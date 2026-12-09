@@ -7,6 +7,8 @@ from datetime import date, datetime, timedelta, timezone
 
 from fastapi import HTTPException
 
+from .avatar import avatar_url
+
 STORY_TYPES = {"legenda", "sejarah", "tradisi", "kuliner"}
 SUB_STATUSES = {"draft", "in_review", "published", "rejected", "needs_revision"}
 DECISIONS = {"published", "rejected", "needs_revision"}
@@ -169,7 +171,7 @@ def trust_level(points: int) -> dict:
 def top_authors(conn, limit: int) -> list[dict]:
     """Penulis dengan Euy Points tertinggi (hanya yang punya kisah terbit). Rumus sama dengan euy_points."""
     rows = conn.execute(
-        f"""SELECT u.id, u.display_name, u.role, COUNT(s.id) AS n,
+        f"""SELECT u.id, u.display_name, u.role, u.avatar_updated_at, COUNT(s.id) AS n,
                   COALESCE(SUM(s.upvotes - s.downvotes), 0) AS net
            FROM users u JOIN stories s ON s.author_id = u.id
            GROUP BY u.id ORDER BY {EUY_PER_STORY} * COUNT(s.id) + net DESC, n DESC, u.display_name
@@ -179,6 +181,7 @@ def top_authors(conn, limit: int) -> list[dict]:
     for r in rows:
         points = EUY_PER_STORY * r["n"] + r["net"]
         out.append({"id": r["id"], "display_name": r["display_name"], "role": r["role"],
+                    "avatar_url": avatar_url(r["id"], r["avatar_updated_at"]),
                     "euy_points": points, "trust": trust_level(points), "published_stories": r["n"]})
     return out
 

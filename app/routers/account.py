@@ -2,18 +2,20 @@
 import threading
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
+from ..avatar import avatar_url, decode_jpeg
 from ..auth import current_user, hash_password, make_token, new_id, require_curator, verify_password
 from ..db import get_db, now_iso
 from ..domain import can_vote, euy_points, top_authors, vote_allowed_from
-from ..schemas import LoginIn, PasswordChangeIn, ProfilPatch, RegisterIn, story_out
+from ..schemas import AvatarIn, LoginIn, PasswordChangeIn, ProfilPatch, RegisterIn, story_out
 
 router = APIRouter(prefix="/api", tags=["akun"])
 
 
 def _user_out(u: dict, conn=None) -> dict:
     out = {k: u[k] for k in ("id", "email", "display_name", "role", "home_region_code", "published_count")}
+    out["avatar_url"] = avatar_url(u["id"], u["avatar_updated_at"])
     if conn is not None:
         out.update(euy_points(conn, u["id"]))
         out.update(can_vote=can_vote(u["created_at"]), vote_allowed_from=vote_allowed_from(u["created_at"]))
@@ -131,6 +133,38 @@ def my_saved(user=Depends(current_user), conn=Depends(get_db, scope="function"))
     return {"items": [{**story_out(r, full=False), "saved_at": r["saved_at"]} for r in rows]}
 
 
+@router.put("/me/avatar")
+def upload_avatar(body: AvatarIn, user=Depends(current_user), conn=Depends(get_db, scope="function")):
+    """Ganti foto profil. App memotong foto jadi persegi dan mengompresnya ke <= 500 KB (JPEG).
+    Metadata (EXIF, termasuk lokasi GPS) dibuang sebelum disimpan. 413 jika terlalu besar."""
+    data = decode_jpeg(body.image_base64)
+    ts = now_iso()
+    conn.execute("INSERT INTO user_avatars(user_id, data, updated_at) VALUES (?,?,?) "
+                 "ON CONFLICT(user_id) DO UPDATE SET data=excluded.data, updated_at=excluded.updated_at",
+                 (user["id"], data, ts))
+    conn.execute("UPDATE users SET avatar_updated_at=? WHERE id=?", (ts, user["id"]))
+    return {"avatar_url": avatar_url(user["id"], ts), "size_bytes": len(data)}
+
+
+@router.delete("/me/avatar")
+def delete_avatar(user=Depends(current_user), conn=Depends(get_db, scope="function")):
+    conn.execute("DELETE FROM user_avatars WHERE user_id=?", (user["id"],))
+    conn.execute("UPDATE users SET avatar_updated_at=NULL WHERE id=?", (user["id"],))
+    return {"avatar_url": None}
+
+
+@router.get("/users/{user_id}/avatar", response_class=Response,
+            responses={200: {"content": {"image/jpeg": {}}}, 404: {"description": "Tanpa foto"}})
+def get_avatar(user_id: str, conn=Depends(get_db, scope="function")):
+    """Foto profil (JPEG). URL dari avatar_url memuat versi (?v=), jadi boleh di-cache selamanya."""
+    row = conn.execute("SELECT data FROM user_avatars WHERE user_id=?", (user_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Pengguna tidak punya foto profil")
+    return Response(row["data"], media_type="image/jpeg", headers={
+        "Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff",
+        "Content-Security-Policy": "default-src 'none'"})
+
+
 @router.get("/users/top")
 def top_users(limit: int = Query(10, ge=1, le=50), conn=Depends(get_db, scope="function")):
     """Penulis dengan Euy Points tertinggi, untuk daftar "Penulis teratas". Publik, tanpa email."""
@@ -148,6 +182,7 @@ def public_profile(user_id: str, conn=Depends(get_db, scope="function")):
         "SELECT * FROM stories WHERE author_id=? ORDER BY published_at DESC LIMIT 20", (user_id,)
     ).fetchall()
     return {"id": u["id"], "display_name": u["display_name"], "role": u["role"],
+            "avatar_url": avatar_url(u["id"], u["avatar_updated_at"]),
             "home_region_code": u["home_region_code"], "joined_at": u["created_at"],
             **euy_points(conn, user_id), "stories": [story_out(r, full=False) for r in stories]}
 

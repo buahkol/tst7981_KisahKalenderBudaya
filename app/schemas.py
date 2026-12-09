@@ -81,6 +81,13 @@ def _display_name(v: str) -> str:
     return v
 
 
+class AvatarIn(Masukan):
+    # 500 KB dalam base64 ~ 683 ribu karakter. Batas longgar (nginx juga memotong di 1 MB) supaya foto
+    # yang sedikit kebesaran mendapat 413 dengan pesan ukuran, bukan 422 validasi
+    image_base64: str = Field(min_length=100, max_length=1_000_000,
+                              description="JPEG dalam base64 (boleh berawalan data:image/jpeg;base64,)")
+
+
 class ProfilPatch(Masukan):
     """PATCH /api/me: hanya field yang dikirim yang diubah. home_region_code boleh null (hapus)."""
     display_name: str | None = Field(None, min_length=2, max_length=60)

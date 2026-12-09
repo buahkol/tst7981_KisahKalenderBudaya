@@ -130,6 +130,9 @@ Common codes: `400` bad request, `401` missing/invalid token, `403` not owner / 
 | 48 | PUT | `/api/stories/{story_id}/vote` | user | upvote / downvote / clear vote (not on own story) |
 | 49 | GET | `/api/users/{user_id}` | public | public author profile: Euy Points, trust level, stories |
 | 50 | GET | `/api/users/top` | public | top authors by Euy Points (`limit` 1–50, default 10) |
+| 51 | PUT | `/api/me/avatar` | user | upload profile photo (JPEG ≤ 500 KB, base64) |
+| 52 | DELETE | `/api/me/avatar` | user | remove profile photo |
+| 53 | GET | `/api/users/{user_id}/avatar` | public | profile photo bytes (`image/jpeg`) |
 
 ---
 
@@ -429,7 +432,7 @@ teams reading data do **not** need them, but they are documented for completenes
 `POST /api/auth/login` — body `{ email, password }` → `{ access_token, token_type, user }`, `401` on bad credentials.
 
 `user` = `{ id, email, display_name, role, home_region_code, published_count, euy_points, trust,
-published_stories, upvotes_received, downvotes_received, can_vote, vote_allowed_from }` — see 6.6
+published_stories, upvotes_received, downvotes_received, can_vote, vote_allowed_from, avatar_url }` — see 6.6
 for `euy_points`, `trust`, and the 14-day voting rule.
 
 ### 6.2 Profile and saved stories
@@ -446,6 +449,19 @@ for `euy_points`, `trust`, and the 14-day voting rule.
 - `GET /api/me/saved` → `{ items: [ { ...Story, saved_at } ] }`.
 - `POST /api/stories/{id}/save` → `{ story_id, saved: true }` (idempotent), `404` if story missing.
 - `DELETE /api/stories/{id}/save` → `{ story_id, saved: false }`.
+
+### 6.7 Profile photo
+
+- `PUT /api/me/avatar` body `{ image_base64 }` (JPEG, optionally prefixed `data:image/jpeg;base64,`) →
+  `{ avatar_url, size_bytes }`. Max **500 KB** after decoding (`413` above that), JPEG only (`422`
+  otherwise). Metadata segments (EXIF incl. GPS, XMP, comments) are stripped before storing.
+  The app crops to a square, resizes to ≤ 800 px and lowers JPEG quality until it fits.
+  nginx allows a 1 MB body on this path only (all other requests stay at 64 KB).
+- `DELETE /api/me/avatar` → `{ avatar_url: null }`.
+- `GET /api/users/{id}/avatar` → `image/jpeg`, `404` when the user has no photo. Use `avatar_url`
+  (a host-relative path with `?v=<version>`) from `/api/me`, `/api/users/{id}` or `/api/users/top`;
+  it changes on every upload, so responses are cached as `immutable`.
+- Photos are stored as BLOBs in SQLite, so `deploy/stb/backup.sh` backs them up with everything else.
 
 ### 6.6 Votes and Euy Points
 

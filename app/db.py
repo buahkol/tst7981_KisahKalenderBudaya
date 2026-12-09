@@ -62,6 +62,10 @@ CREATE TABLE IF NOT EXISTS story_votes (
   PRIMARY KEY (user_id, story_id)
 );
 CREATE INDEX IF NOT EXISTS ix_vote_story ON story_votes(story_id);
+-- Foto profil (JPEG <= 500 KB, metadata sudah dibuang). Di database supaya ikut backup harian.
+CREATE TABLE IF NOT EXISTS user_avatars (
+  user_id TEXT PRIMARY KEY REFERENCES users(id), data BLOB NOT NULL, updated_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS cultural_events (
   id TEXT PRIMARY KEY, region_code TEXT NOT NULL REFERENCES region_codes(code),
   name TEXT NOT NULL, description TEXT, start_date TEXT NOT NULL, end_date TEXT NOT NULL,
@@ -172,6 +176,8 @@ MIGRATIONS = {
     "users": [
         # Detik (epoch) kata sandi terakhir diganti. Token yang dibuat sebelum itu ditolak.
         ("password_changed_at", "INTEGER"),
+        # Waktu foto profil terakhir diganti (NULL = tanpa foto); dipakai sebagai versi di avatar_url.
+        ("avatar_updated_at", "TEXT"),
     ],
     "stories": [
         # Foto kisah: kisah seed memakai berkas bebas Wikimedia Commons, wajib disertai kredit & lisensi.
