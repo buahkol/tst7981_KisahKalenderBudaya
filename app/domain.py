@@ -1,4 +1,4 @@
-"""Aturan domain: validasi kiriman, CurationPolicy, PopularityPolicy, util lokasi."""
+"""Aturan domain: validasi kiriman, CurationPolicy, PopularityPolicy, EuyPointsPolicy, util lokasi."""
 import difflib
 import json
 import math
@@ -106,6 +106,54 @@ def recompute_popularity(conn, story_id: str | None = None) -> None:
         (since, *args),
     )
     conn.execute(f"UPDATE stories SET popularity = read_count_7d + {SAVE_WEIGHT} * save_count {where}", args)
+
+
+# ---------- Suara & Euy Points ----------
+VOTE_VALUES = {-1, 0, 1}  # 0 = cabut suara
+EUY_PER_STORY = 10        # tiap kisah yang terbit (lolos kurasi) bernilai 10 poin
+# Tingkat kepercayaan: (poin minimal, nama). Urut naik.
+TRUST_LEVELS = [
+    (0, "Pendatang"),
+    (10, "Warga"),
+    (50, "Penutur"),
+    (150, "Penjaga Kisah"),
+    (400, "Sesepuh"),
+]
+
+
+def recount_votes(conn, story_id: str) -> None:
+    conn.execute(
+        """UPDATE stories SET
+              upvotes = (SELECT COUNT(*) FROM story_votes v WHERE v.story_id = stories.id AND v.value = 1),
+              downvotes = (SELECT COUNT(*) FROM story_votes v WHERE v.story_id = stories.id AND v.value = -1)
+            WHERE id = ?""",
+        (story_id,),
+    )
+
+
+def trust_level(points: int) -> dict:
+    """Tingkat kepercayaan dari Euy Points, beserta ambang tingkat berikutnya (None jika sudah puncak)."""
+    idx = 0
+    for i, (min_pts, _) in enumerate(TRUST_LEVELS):
+        if points >= min_pts:
+            idx = i
+    nxt = TRUST_LEVELS[idx + 1][0] if idx + 1 < len(TRUST_LEVELS) else None
+    return {"level": idx + 1, "name": TRUST_LEVELS[idx][1], "next_at": nxt}
+
+
+def euy_points(conn, user_id: str) -> dict:
+    """EuyPointsPolicy: euy_points = 10 x kisah terbit + (suara naik - suara turun) di kisah-kisahnya.
+
+    Dihitung langsung dari kisah yang masih terbit, bukan disimpan sebagai penghitung terpisah, jadi
+    kisah yang diturunkan kurator otomatis ikut mengurangi poin. Hanya kisah terbit yang dihitung
+    (bukan kiriman), supaya poin tidak bisa digelembungkan dengan mengirim banyak draf."""
+    n, net, up, down = conn.execute(
+        "SELECT COUNT(*), COALESCE(SUM(upvotes - downvotes), 0), COALESCE(SUM(upvotes), 0), "
+        "COALESCE(SUM(downvotes), 0) FROM stories WHERE author_id=?", (user_id,),
+    ).fetchone()
+    points = EUY_PER_STORY * n + net
+    return {"euy_points": points, "trust": trust_level(points),
+            "published_stories": n, "upvotes_received": up, "downvotes_received": down}
 
 
 # ---------- Lokasi ----------

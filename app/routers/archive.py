@@ -6,8 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..auth import current_user, optional_user, require_curator
 from ..db import emit, get_db, now_iso
-from ..domain import bbox, haversine_km, recompute_popularity
-from ..schemas import TakedownIn, story_out
+from ..domain import bbox, haversine_km, recompute_popularity, recount_votes
+from ..schemas import TakedownIn, VoteIn, story_out
 
 router = APIRouter(prefix="/api/stories", tags=["kisah"])
 
@@ -44,7 +44,8 @@ def list_stories(
     cultural_region: str | None = Query(None, description="id wilayah budaya, mis. reg_bandung_kota"),
     type: str | None = None,
     q: str | None = Query(None, description="pencarian teks (FTS5)"),
-    sort: str = Query("popular", pattern="^(popular|newest)$"),
+    sort: str = Query("popular", pattern="^(popular|newest|top)$",
+                      description="popular = skor populer, newest = terbaru, top = suara naik dikurangi turun"),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0, le=1_000_000),
     conn=Depends(get_db, scope="function"),
@@ -60,7 +61,8 @@ def list_stories(
     if match:
         where.append("s.id IN (SELECT story_id FROM stories_fts WHERE stories_fts MATCH ?)")
         args.append(match)
-    order = "s.popularity DESC, s.published_at DESC" if sort == "popular" else "s.published_at DESC"
+    order = {"popular": "s.popularity DESC, s.published_at DESC",
+             "top": "(s.upvotes - s.downvotes) DESC, s.published_at DESC"}.get(sort, "s.published_at DESC")
     sql = f"FROM stories s JOIN region_codes rc ON rc.code=s.region_code WHERE {' AND '.join(where)}"
     total = conn.execute(f"SELECT COUNT(*) {sql}", args).fetchone()[0]
     rows = conn.execute(f"SELECT s.* {sql} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit, offset)).fetchall()
@@ -120,7 +122,33 @@ def get_story(story_id: str, request: Request, count_read: bool = True,
     if user:
         out["saved_by_me"] = bool(conn.execute(
             "SELECT 1 FROM saved_stories WHERE user_id=? AND story_id=?", (user["id"], story_id)).fetchone())
+        v = conn.execute("SELECT value FROM story_votes WHERE user_id=? AND story_id=?",
+                         (user["id"], story_id)).fetchone()
+        out["my_vote"] = v["value"] if v else 0
     return out
+
+
+@router.put("/{story_id}/vote")
+def vote_story(story_id: str, body: VoteIn, user=Depends(current_user), conn=Depends(get_db, scope="function")):
+    """Beri suara naik (1), turun (-1), atau cabut suara (0). Satu suara per pengguna per kisah;
+    suara baru menggantikan yang lama. Suara memengaruhi Euy Points penulis kisah."""
+    row = conn.execute("SELECT author_id FROM stories WHERE id=?", (story_id,)).fetchone()
+    if not row:
+        raise HTTPException(404, "Kisah tidak ditemukan")
+    if row["author_id"] == user["id"]:
+        raise HTTPException(403, "Tidak bisa memberi suara pada kisah sendiri")
+    if body.value == 0:
+        conn.execute("DELETE FROM story_votes WHERE user_id=? AND story_id=?", (user["id"], story_id))
+    else:
+        conn.execute(
+            "INSERT INTO story_votes(user_id, story_id, value, voted_at) VALUES (?,?,?,?) "
+            "ON CONFLICT(user_id, story_id) DO UPDATE SET value=excluded.value, voted_at=excluded.voted_at",
+            (user["id"], story_id, body.value, now_iso()),
+        )
+    recount_votes(conn, story_id)
+    r = conn.execute("SELECT upvotes, downvotes FROM stories WHERE id=?", (story_id,)).fetchone()
+    return {"story_id": story_id, "my_vote": body.value, "upvotes": r["upvotes"], "downvotes": r["downvotes"],
+            "score": r["upvotes"] - r["downvotes"]}
 
 
 @router.post("/{story_id}/save")
@@ -149,6 +177,7 @@ def takedown_story(story_id: str, body: TakedownIn, curator=Depends(require_cura
     if not row:
         raise HTTPException(404, "Kisah tidak ditemukan")
     for sql in ("DELETE FROM stories_fts WHERE story_id=?", "DELETE FROM saved_stories WHERE story_id=?",
+                "DELETE FROM story_votes WHERE story_id=?",
                 "DELETE FROM story_reads_daily WHERE story_id=?", "DELETE FROM stories WHERE id=?"):
         conn.execute(sql, (story_id,))
     if row["author_id"]:

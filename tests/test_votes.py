@@ -1,0 +1,105 @@
+# Variabel lingkungan uji diset di tests/conftest.py
+import pytest
+from fastapi.testclient import TestClient
+
+from app.domain import trust_level
+from app.main import app
+
+BODY = ("Di Kampung Cibiru ada kisah tentang sumur tua yang airnya tidak pernah kering walau kemarau panjang. "
+        "Warga percaya sumur itu digali bersama oleh para leluhur kampung, sehingga setiap tahun mereka "
+        "membersihkannya bersama sambil membawa nasi tumpeng dan berdoa untuk keselamatan kampung.")
+
+
+def auth(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+@pytest.fixture(scope="module")
+def client():
+    with TestClient(app) as c:
+        yield c
+
+
+def daftar(client, email, nama):
+    r = client.post("/api/auth/register", json={"email": email, "password": "rahasia-uji-1", "display_name": nama})
+    assert r.status_code == 201, r.text
+    return r.json()
+
+
+@pytest.fixture(scope="module")
+def ctx(client):
+    penulis = daftar(client, "penulis-suara@test.id", "Penulis Cibiru")
+    pembaca1 = daftar(client, "pembaca1-suara@test.id", "Pembaca Satu")
+    pembaca2 = daftar(client, "pembaca2-suara@test.id", "Pembaca Dua")
+    kur = client.post("/api/auth/login", json={"email": "kurator@test.id", "password": "kurator-rahasia"}).json()
+    r = client.post("/api/submissions?submit=true", headers=auth(penulis["access_token"]),
+                    json={"region_code": "32.73.19", "type": "tradisi", "title": "Sumur Leluhur Cibiru",
+                          "body": BODY, "oral_knowledge": True})
+    assert r.status_code == 201, r.text
+    r = client.post(f"/api/review-queue/{r.json()['id']}/decision", headers=auth(kur["access_token"]),
+                    json={"decision": "published"})
+    assert r.status_code == 200, r.text
+    return {"penulis": penulis, "p1": pembaca1["access_token"], "p2": pembaca2["access_token"],
+            "kur": kur["access_token"], "story_id": r.json()["story_id"]}
+
+
+def poin(client, user_id):
+    return client.get(f"/api/users/{user_id}").json()["euy_points"]
+
+
+def test_trust_levels():
+    assert trust_level(0)["name"] == "Pendatang" and trust_level(-5)["level"] == 1
+    assert trust_level(10) == {"level": 2, "name": "Warga", "next_at": 50}
+    assert trust_level(400) == {"level": 5, "name": "Sesepuh", "next_at": None}
+
+
+def test_published_story_gives_points(client, ctx):
+    uid = ctx["penulis"]["user"]["id"]
+    prof = client.get(f"/api/users/{uid}").json()
+    assert prof["euy_points"] == 10 and prof["published_stories"] == 1
+    assert prof["trust"]["name"] == "Warga"
+    assert prof["stories"][0]["id"] == ctx["story_id"]
+    assert "email" not in prof  # profil publik tidak membocorkan email
+    me = client.get("/api/me", headers=auth(ctx["penulis"]["access_token"])).json()
+    assert me["euy_points"] == 10 and me["trust"]["level"] == 2
+
+
+def test_vote_up_switch_and_clear(client, ctx):
+    sid, uid = ctx["story_id"], ctx["penulis"]["user"]["id"]
+    r = client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p1"]), json={"value": 1})
+    assert r.status_code == 200, r.text
+    assert r.json() == {"story_id": sid, "my_vote": 1, "upvotes": 1, "downvotes": 0, "score": 1}
+    client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p1"]), json={"value": 1})  # idempoten
+    client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p2"]), json={"value": 1})
+    assert poin(client, uid) == 12
+
+    r = client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p2"]), json={"value": -1})
+    assert r.json()["upvotes"] == 1 and r.json()["downvotes"] == 1 and r.json()["score"] == 0
+    assert poin(client, uid) == 10
+
+    story = client.get(f"/api/stories/{sid}?count_read=false", headers=auth(ctx["p2"])).json()
+    assert story["my_vote"] == -1 and story["author_id"] == uid and story["score"] == 0
+
+    r = client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p2"]), json={"value": 0})
+    assert r.json()["my_vote"] == 0 and r.json()["downvotes"] == 0
+    assert poin(client, uid) == 11
+    top = client.get("/api/stories?sort=top&limit=1").json()["items"]
+    assert top[0]["id"] == sid  # kisah seed belum punya suara
+
+
+def test_vote_rules(client, ctx):
+    sid = ctx["story_id"]
+    assert client.put(f"/api/stories/{sid}/vote", json={"value": 1}).status_code == 401
+    r = client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["penulis"]["access_token"]), json={"value": 1})
+    assert r.status_code == 403  # tidak boleh memberi suara pada kisah sendiri
+    assert client.put("/api/stories/sty_tidakada/vote", headers=auth(ctx["p1"]), json={"value": 1}).status_code == 404
+    assert client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p1"]), json={"value": 2}).status_code == 422
+    assert client.get("/api/users/usr_tidakada").status_code == 404
+
+
+def test_takedown_removes_points(client, ctx):
+    sid, uid = ctx["story_id"], ctx["penulis"]["user"]["id"]
+    r = client.post(f"/api/stories/{sid}/takedown", headers=auth(ctx["kur"]), json={"reason": "Uji penurunan"})
+    assert r.status_code == 200
+    prof = client.get(f"/api/users/{uid}").json()
+    assert prof["euy_points"] == 0 and prof["trust"]["name"] == "Pendatang" and prof["stories"] == []
