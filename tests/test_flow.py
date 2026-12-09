@@ -242,3 +242,46 @@ def test_featured_slots(client, tokens):
     items = client.get("/api/events?from=2026-12-01&to=2026-12-31&region_code=32.73.01").json()["items"]
     assert sum(i["featured"] for i in items) == 3
     assert [i["start_date"] for i in items] == sorted(i["start_date"] for i in items)  # urutan API tetap netral
+
+
+def test_edit_profile(client):
+    r = client.post("/api/auth/register", json={"email": "profil@test.id", "password": "profil-rahasia",
+                                                 "display_name": "Nama Lama"})
+    assert r.status_code == 201, r.text
+    h = auth(r.json()["access_token"])
+
+    assert client.patch("/api/me", json={"display_name": "Baru"}).status_code == 401
+    r = client.patch("/api/me", headers=h, json={"display_name": "  Nama Baru  ", "home_region_code": "32.04.32"})
+    assert r.status_code == 200, r.text
+    assert r.json()["display_name"] == "Nama Baru" and r.json()["home_region_code"] == "32.04.32"
+    assert client.get("/api/me", headers=h).json()["display_name"] == "Nama Baru"
+
+    # field yang tidak dikirim tidak berubah; null menghapus wilayah, tapi tidak untuk nama
+    r = client.patch("/api/me", headers=h, json={"home_region_code": None})
+    assert r.json()["home_region_code"] is None and r.json()["display_name"] == "Nama Baru"
+    assert client.patch("/api/me", headers=h, json={"display_name": None}).status_code == 422
+    assert client.patch("/api/me", headers=h, json={"display_name": " a "}).status_code == 422
+    assert client.patch("/api/me", headers=h, json={"home_region_code": "99.99.99"}).status_code == 422
+    # peran dan email tidak bisa diubah lewat endpoint ini
+    r = client.patch("/api/me", headers=h, json={"role": "curator", "email": "x@test.id"})
+    assert r.status_code == 200 and r.json()["role"] == "contributor" and r.json()["email"] == "profil@test.id"
+
+
+def test_change_password(client):
+    r = client.post("/api/auth/register", json={"email": "sandi@test.id", "password": "sandi-lama-1",
+                                                 "display_name": "Ganti Sandi"})
+    h = auth(r.json()["access_token"])
+
+    body = {"old_password": "salah-sekali", "new_password": "sandi-baru-1"}
+    assert client.post("/api/me/password", headers=h, json=body).status_code == 403
+    body = {"old_password": "sandi-lama-1", "new_password": "pendek"}
+    assert client.post("/api/me/password", headers=h, json=body).status_code == 422
+    body = {"old_password": "sandi-lama-1", "new_password": "sandi-lama-1"}
+    assert client.post("/api/me/password", headers=h, json=body).status_code == 422
+    body = {"old_password": "sandi-lama-1", "new_password": "sandi-baru-1"}
+    assert client.post("/api/me/password", headers=h, json=body).status_code == 204
+
+    login = lambda pw: client.post("/api/auth/login", json={"email": "sandi@test.id", "password": pw})
+    assert login("sandi-lama-1").status_code == 401
+    assert login("sandi-baru-1").status_code == 200
+    assert client.get("/api/me", headers=h).status_code == 200  # token lama tetap berlaku

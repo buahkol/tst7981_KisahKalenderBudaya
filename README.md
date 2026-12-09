@@ -96,6 +96,7 @@ docker-compose.yml
 | NusaJalur | `GET /api/events?lat=-6.92&lon=107.61&radius_km=2&from=…&to=…` | publik |
 | SIGAP | `GET /api/events?from=…&to=…&min_attendance=5000` | publik |
 | Aplikasi | `POST /api/auth/register`, `POST /api/auth/login`, `GET /api/me` | – / JWT |
+| Aplikasi | `PATCH /api/me`, `POST /api/me/password` (edit profil, ganti kata sandi) | JWT |
 | Aplikasi | `GET /api/stories?region_code=&cultural_region=&q=&sort=popular`, `GET /api/stories/{id}` | publik |
 | Aplikasi | `POST/DELETE /api/stories/{id}/save`, `GET /api/me/saved` | JWT |
 | Kontributor | `POST /api/submissions?submit=true`, `PATCH /api/submissions/{id}`, `POST /api/submissions/{id}/submit` | JWT |

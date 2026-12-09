@@ -64,10 +64,40 @@ class RegisterIn(Masukan):
     @field_validator("display_name")
     @classmethod
     def _name(cls, v: str) -> str:
-        v = v.strip()
-        if len(v) < 2:
-            raise ValueError("nama tampilan minimal 2 karakter (tanpa spasi di ujung)")
-        return v
+        return _display_name(v)
+
+
+def _display_name(v: str) -> str:
+    v = v.strip()
+    if len(v) < 2:
+        raise ValueError("nama tampilan minimal 2 karakter (tanpa spasi di ujung)")
+    return v
+
+
+class ProfilPatch(Masukan):
+    """PATCH /api/me: hanya field yang dikirim yang diubah. home_region_code boleh null (hapus)."""
+    display_name: str | None = Field(None, min_length=2, max_length=60)
+    home_region_code: str | None = Field(None, max_length=20)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _no_null(cls, data):
+        return _reject_nulls(data, {"display_name"})
+
+    @field_validator("display_name")
+    @classmethod
+    def _name(cls, v: str | None) -> str | None:
+        return None if v is None else _display_name(v)
+
+    @field_validator("home_region_code")
+    @classmethod
+    def _region(cls, v: str | None) -> str | None:
+        return (v.strip() or None) if v is not None else None
+
+
+class PasswordChangeIn(Masukan):
+    old_password: str = Field(max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
 
 
 class LoginIn(Masukan):

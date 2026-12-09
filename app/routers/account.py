@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 
 from ..auth import current_user, hash_password, make_token, new_id, require_curator, verify_password
 from ..db import get_db, now_iso
-from ..schemas import LoginIn, RegisterIn, story_out
+from ..schemas import LoginIn, PasswordChangeIn, ProfilPatch, RegisterIn, story_out
 
 router = APIRouter(prefix="/api", tags=["akun"])
 
@@ -84,6 +84,31 @@ def login(body: LoginIn, request: Request, conn=Depends(get_db, scope="function"
 @router.get("/me")
 def me(user=Depends(current_user)):
     return _user_out(user)
+
+
+@router.patch("/me")
+def update_me(body: ProfilPatch, user=Depends(current_user), conn=Depends(get_db, scope="function")):
+    """Ubah nama tampilan dan/atau kode wilayah asal. Field yang tidak dikirim tidak berubah.
+    Nama di kisah yang sudah terbit tidak ikut berubah (author_display disalin saat terbit)."""
+    changes = body.model_dump(exclude_unset=True)
+    if "home_region_code" in changes and changes["home_region_code"] and not conn.execute(
+        "SELECT 1 FROM region_codes WHERE code=?", (changes["home_region_code"],)
+    ).fetchone():
+        raise HTTPException(422, "home_region_code tidak dikenal")
+    if changes:
+        cols = ", ".join(f"{k}=?" for k in changes)  # kunci hanya dari ProfilPatch, aman
+        conn.execute(f"UPDATE users SET {cols} WHERE id=?", (*changes.values(), user["id"]))
+    return _user_out(dict(conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()))
+
+
+@router.post("/me/password", status_code=204)
+def change_password(body: PasswordChangeIn, user=Depends(current_user), conn=Depends(get_db, scope="function")):
+    """Ganti kata sandi; wajib menyertakan kata sandi lama. Token yang sudah ada tetap berlaku."""
+    if not verify_password(body.old_password, user["password_hash"]):
+        raise HTTPException(403, "Kata sandi lama salah")
+    if body.new_password == body.old_password:
+        raise HTTPException(422, "Kata sandi baru harus berbeda dari yang lama")
+    conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(body.new_password), user["id"]))
 
 
 @router.get("/me/saved")

@@ -125,6 +125,8 @@ Common codes: `400` bad request, `401` missing/invalid token, `403` not owner / 
 | 43 | POST | `/api/sorotan-orders/{order_id}/cancel` | user (owner) | cancel before confirming the transfer |
 | 44 | GET | `/api/sorotan-queue` | curator | orders awaiting payment verification |
 | 45 | POST | `/api/sorotan-queue/{order_id}/decision` | curator | approve (activates Sorotan) / reject an order |
+| 46 | PATCH | `/api/me` | user | edit own display name / home region code |
+| 47 | POST | `/api/me/password` | user | change own password (requires the old one) |
 
 ---
 
@@ -416,6 +418,13 @@ teams reading data do **not** need them, but they are documented for completenes
 ### 6.2 Profile and saved stories
 
 - `GET /api/me` → the `user` object.
+- `PATCH /api/me` body `{ display_name?, home_region_code? }` → the updated `user` object. Only fields that
+  are sent change. `display_name` is trimmed, 2–60 chars, and cannot be `null` (`422`). `home_region_code`
+  must exist in `/api/regions/codes` (`422` otherwise); `null` or `""` clears it. Other keys (`email`,
+  `role`, …) are ignored. Stories already published keep the author name they were published with.
+- `POST /api/me/password` body `{ old_password, new_password }` → `204`. `403` if `old_password` is wrong,
+  `422` if `new_password` is under 8 chars or equals the old one. Existing JWTs stay valid. Rate-limited
+  like `/api/auth/*`.
 - `GET /api/me/saved` → `{ items: [ { ...Story, saved_at } ] }`.
 - `POST /api/stories/{id}/save` → `{ story_id, saved: true }` (idempotent), `404` if story missing.
 - `DELETE /api/stories/{id}/save` → `{ story_id, saved: false }`.
