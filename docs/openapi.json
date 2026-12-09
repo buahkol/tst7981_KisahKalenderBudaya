@@ -287,6 +287,50 @@
                 }
             }
         },
+        "/api/users/top": {
+            "get": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Top Users",
+                "description": "Penulis dengan Euy Points tertinggi, untuk daftar \"Penulis teratas\". Publik, tanpa email.",
+                "operationId": "top_users_api_users_top_get",
+                "parameters": [
+                    {
+                        "name": "limit",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "integer",
+                            "maximum": 50,
+                            "minimum": 1,
+                            "default": 10,
+                            "title": "Limit"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/api/users/{user_id}": {
             "get": {
                 "tags": [
@@ -997,6 +1041,37 @@
                             "title": "Q"
                         },
                         "description": "pencarian teks (FTS5)"
+                    },
+                    {
+                        "name": "origin",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string",
+                                    "pattern": "^(community|seed)$"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "description": "community = tulisan warga, seed = kisah awal dari tim",
+                            "title": "Origin"
+                        },
+                        "description": "community = tulisan warga, seed = kisah awal dari tim"
+                    },
+                    {
+                        "name": "local_only",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean",
+                            "description": "hanya kisah berlabel warga lokal",
+                            "default": false,
+                            "title": "Local Only"
+                        },
+                        "description": "hanya kisah berlabel warga lokal"
                     },
                     {
                         "name": "sort",

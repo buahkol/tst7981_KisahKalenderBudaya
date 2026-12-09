@@ -44,6 +44,9 @@ def list_stories(
     cultural_region: str | None = Query(None, description="id wilayah budaya, mis. reg_bandung_kota"),
     type: str | None = None,
     q: str | None = Query(None, description="pencarian teks (FTS5)"),
+    origin: str | None = Query(None, pattern="^(community|seed)$",
+                               description="community = tulisan warga, seed = kisah awal dari tim"),
+    local_only: bool = Query(False, description="hanya kisah berlabel warga lokal"),
     sort: str = Query("popular", pattern="^(popular|newest|top)$",
                       description="popular = skor populer, newest = terbaru, top = suara naik dikurangi turun"),
     limit: int = Query(20, ge=1, le=100),
@@ -57,6 +60,12 @@ def list_stories(
         where.append("rc.cultural_region_id=?"); args.append(cultural_region)
     if type:
         where.append("s.type=?"); args.append(type)
+    if origin == "community":
+        where.append("s.origin='community'")
+    elif origin == "seed":
+        where.append("s.origin<>'community'")
+    if local_only:
+        where.append("s.local_label=1")
     match = fts_query(q) if q else None
     if match:
         where.append("s.id IN (SELECT story_id FROM stories_fts WHERE stories_fts MATCH ?)")

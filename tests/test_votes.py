@@ -98,6 +98,21 @@ def test_vote_up_switch_and_clear(client, ctx):
     assert top[0]["id"] == sid  # kisah seed belum punya suara
 
 
+def test_filter_and_top_authors(client, ctx):
+    sid, uid = ctx["story_id"], ctx["penulis"]["user"]["id"]
+    kom = client.get("/api/stories?origin=community&limit=100").json()["items"]
+    assert any(i["id"] == sid for i in kom) and all(i["origin"] == "community" for i in kom)
+    seed = client.get("/api/stories?origin=seed&limit=100").json()["items"]
+    assert seed and all(i["origin"] != "community" for i in seed)
+    assert all(i["local_label"] for i in client.get("/api/stories?local_only=true").json()["items"])
+    assert client.get("/api/stories?origin=lain").status_code == 422
+    top = client.get("/api/users/top?limit=50").json()["items"]
+    me = next(t for t in top if t["id"] == uid)
+    assert me["euy_points"] == client.get(f"/api/users/{uid}").json()["euy_points"]
+    assert [t["euy_points"] for t in top] == sorted((t["euy_points"] for t in top), reverse=True)
+    assert all("email" not in t for t in top)
+
+
 def test_vote_rules(client, ctx):
     sid = ctx["story_id"]
     assert client.put(f"/api/stories/{sid}/vote", json={"value": 1}).status_code == 401

@@ -2,11 +2,11 @@
 import threading
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..auth import current_user, hash_password, make_token, new_id, require_curator, verify_password
 from ..db import get_db, now_iso
-from ..domain import can_vote, euy_points, vote_allowed_from
+from ..domain import can_vote, euy_points, top_authors, vote_allowed_from
 from ..schemas import LoginIn, PasswordChangeIn, ProfilPatch, RegisterIn, story_out
 
 router = APIRouter(prefix="/api", tags=["akun"])
@@ -123,6 +123,12 @@ def my_saved(user=Depends(current_user), conn=Depends(get_db, scope="function"))
         "WHERE ss.user_id=? ORDER BY ss.saved_at DESC", (user["id"],)
     ).fetchall()
     return {"items": [{**story_out(r, full=False), "saved_at": r["saved_at"]} for r in rows]}
+
+
+@router.get("/users/top")
+def top_users(limit: int = Query(10, ge=1, le=50), conn=Depends(get_db, scope="function")):
+    """Penulis dengan Euy Points tertinggi, untuk daftar "Penulis teratas". Publik, tanpa email."""
+    return {"items": top_authors(conn, limit)}
 
 
 @router.get("/users/{user_id}")

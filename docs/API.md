@@ -129,6 +129,7 @@ Common codes: `400` bad request, `401` missing/invalid token, `403` not owner / 
 | 47 | POST | `/api/me/password` | user | change own password (requires the old one) |
 | 48 | PUT | `/api/stories/{story_id}/vote` | user | upvote / downvote / clear vote (not on own story) |
 | 49 | GET | `/api/users/{user_id}` | public | public author profile: Euy Points, trust level, stories |
+| 50 | GET | `/api/users/top` | public | top authors by Euy Points (`limit` 1–50, default 10) |
 
 ---
 
@@ -272,6 +273,8 @@ Liveness + dataset counters. Useful for uptime checks and "is AI available" stat
 | `cultural_region` | string | – | cultural region id, e.g. `reg_bandung_kota` |
 | `type` | string | – | `legenda\|sejarah\|tradisi\|kuliner` |
 | `q` | string | – | full-text search (SQLite FTS5); words are AND-ed |
+| `origin` | `community\|seed` | – | community submissions only, or seed stories only |
+| `local_only` | bool | `false` | only stories with `local_label = true` |
 | `sort` | `popular\|newest\|top` | `popular` | popularity desc, then newest; newest only; or `score` desc |
 | `limit` | int 1–100 | 20 | page size |
 | `offset` | int ≥0 | 0 | page offset |
@@ -451,6 +454,8 @@ for `euy_points`, `trust`, and the 14-day voting rule.
 - `GET /api/users/{user_id}` (public, no email) →
   `{ id, display_name, role, home_region_code, joined_at, euy_points, trust, published_stories,
   upvotes_received, downvotes_received, stories: [Story, ...] }` (latest 20 published stories).
+- `GET /api/users/top?limit=10` (public) → `{ items: [ { id, display_name, role, euy_points, trust,
+  published_stories } ] }`, authors with at least one published story, highest Euy Points first.
 - **Euy Points** = 10 × published stories + Σ(upvotes − downvotes) over those stories. Computed from
   the stories that are currently published, so a takedown removes the story's points and votes.
   Submissions that are not published earn nothing.

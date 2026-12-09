@@ -164,6 +164,23 @@ def trust_level(points: int) -> dict:
     return {"level": idx + 1, "name": TRUST_LEVELS[idx][1], "next_at": nxt}
 
 
+def top_authors(conn, limit: int) -> list[dict]:
+    """Penulis dengan Euy Points tertinggi (hanya yang punya kisah terbit). Rumus sama dengan euy_points."""
+    rows = conn.execute(
+        f"""SELECT u.id, u.display_name, u.role, COUNT(s.id) AS n,
+                  COALESCE(SUM(s.upvotes - s.downvotes), 0) AS net
+           FROM users u JOIN stories s ON s.author_id = u.id
+           GROUP BY u.id ORDER BY {EUY_PER_STORY} * COUNT(s.id) + net DESC, n DESC, u.display_name
+           LIMIT ?""", (limit,),
+    ).fetchall()
+    out = []
+    for r in rows:
+        points = EUY_PER_STORY * r["n"] + r["net"]
+        out.append({"id": r["id"], "display_name": r["display_name"], "role": r["role"],
+                    "euy_points": points, "trust": trust_level(points), "published_stories": r["n"]})
+    return out
+
+
 def euy_points(conn, user_id: str) -> dict:
     """EuyPointsPolicy: euy_points = 10 x kisah terbit + (suara naik - suara turun) di kisah-kisahnya.
 
