@@ -3,9 +3,9 @@ import json
 import re
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .domain import SOROTAN_MAX_WEEKS, is_featured
+from .domain import ATTENDANCE_MAX, SOROTAN_MAX_WEEKS, is_featured
 
 StoryType = Literal["legenda", "sejarah", "tradisi", "kuliner"]
 
@@ -42,7 +42,12 @@ def _reject_nulls(data, fields: set[str]):
     return data
 
 
-class RegisterIn(BaseModel):
+class Masukan(BaseModel):
+    """Dasar semua body request: NaN/Infinity ditolak (JSON Python menerimanya, SQLite dan math tidak)."""
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+class RegisterIn(Masukan):
     email: str = Field(min_length=5, max_length=120)
     password: str = Field(min_length=8, max_length=128)
     display_name: str = Field(min_length=2, max_length=60)
@@ -65,19 +70,19 @@ class RegisterIn(BaseModel):
         return v
 
 
-class LoginIn(BaseModel):
+class LoginIn(Masukan):
     email: str = Field(max_length=120)
     password: str = Field(max_length=128)
 
 
-class SourceIn(BaseModel):
+class SourceIn(Masukan):
     kind: Literal["wikipedia", "buku", "wawancara_warga", "artikel", "lainnya"]
     url_or_ref: str = Field(min_length=3, max_length=500)
     license: str | None = Field(None, max_length=100)
     retrieved_at: str | None = Field(None, max_length=40)
 
 
-class SubmissionIn(BaseModel):
+class SubmissionIn(Masukan):
     region_code: str
     type: StoryType
     title: str = Field(max_length=150)
@@ -89,7 +94,7 @@ class SubmissionIn(BaseModel):
     oral_knowledge: bool = False
 
 
-class SubmissionPatch(BaseModel):
+class SubmissionPatch(Masukan):
     region_code: str | None = None
     type: StoryType | None = None
     title: str | None = Field(None, max_length=150)
@@ -104,16 +109,16 @@ class SubmissionPatch(BaseModel):
                                                      "oral_knowledge"})))
 
 
-class DuplicateResolution(BaseModel):
+class DuplicateResolution(Masukan):
     kind: Literal["distinct", "linked", "duplicate"]
     story_id: str | None = None
 
 
-class TakedownIn(BaseModel):
+class TakedownIn(Masukan):
     reason: str = Field(min_length=3, max_length=1000)
 
 
-class DecisionIn(BaseModel):
+class DecisionIn(Masukan):
     decision: Literal["published", "rejected", "needs_revision"]
     reason: str = Field("", max_length=1000)
     use_tidied_body: bool = False
@@ -121,7 +126,7 @@ class DecisionIn(BaseModel):
     duplicate_resolution: DuplicateResolution | None = None
 
 
-class EventIn(BaseModel):
+class EventIn(Masukan):
     region_code: str
     name: str = Field(min_length=3, max_length=150)
     description: str | None = Field(None, max_length=2000)
@@ -131,7 +136,7 @@ class EventIn(BaseModel):
     lon: float
     location_text: str = Field(min_length=3, max_length=200)
     setting: Literal["outdoor", "indoor"]
-    expected_attendance: int = Field(0, ge=0)
+    expected_attendance: int = Field(0, ge=0, le=ATTENDANCE_MAX)
     recurrence: Literal["annual", "once"] = "once"
     source_url: str | None = Field(None, max_length=500)
     image_url: str | None = Field(None, max_length=500)
@@ -140,7 +145,7 @@ class EventIn(BaseModel):
     _img = field_validator("image_url")(classmethod(lambda cls, v: _https_url(v)))
 
 
-class EventPatch(BaseModel):
+class EventPatch(Masukan):
     region_code: str | None = None
     name: str | None = Field(None, min_length=3, max_length=150)
     description: str | None = Field(None, max_length=2000)
@@ -150,7 +155,7 @@ class EventPatch(BaseModel):
     lon: float | None = None
     location_text: str | None = Field(None, min_length=3, max_length=200)
     setting: Literal["outdoor", "indoor"] | None = None
-    expected_attendance: int | None = Field(None, ge=0)
+    expected_attendance: int | None = Field(None, ge=0, le=ATTENDANCE_MAX)
     recurrence: Literal["annual", "once"] | None = None
     source_url: str | None = Field(None, max_length=500)
     image_url: str | None = Field(None, max_length=500)
@@ -163,29 +168,29 @@ class EventPatch(BaseModel):
                                                      "recurrence"})))
 
 
-class EventDecisionIn(BaseModel):
+class EventDecisionIn(Masukan):
     decision: Literal["published", "rejected"]
     reason: str | None = Field(None, max_length=1000)
     # Kurator menetapkan angka pengunjung (dipakai SIGAP); kosong = pakai angka dari pengaju.
-    expected_attendance: int | None = Field(None, ge=0)
+    expected_attendance: int | None = Field(None, ge=0, le=ATTENDANCE_MAX)
 
 
-class FeatureIn(BaseModel):
+class FeatureIn(Masukan):
     weeks: int = Field(1, ge=1, le=12)
 
 
-class SorotanOrderIn(BaseModel):
+class SorotanOrderIn(Masukan):
     weeks: int = Field(1, ge=1, le=SOROTAN_MAX_WEEKS)
 
 
-class TransferIn(BaseModel):
+class TransferIn(Masukan):
     sender_name: str = Field(min_length=2, max_length=100)  # nama pemilik rekening pengirim
     note: str | None = Field(None, max_length=300)
 
     _strip = field_validator("sender_name", "note", mode="before")(classmethod(lambda cls, v: v.strip() if isinstance(v, str) else v))
 
 
-class SorotanDecisionIn(BaseModel):
+class SorotanDecisionIn(Masukan):
     decision: Literal["approved", "rejected"]
     reason: str | None = Field(None, max_length=500)
 

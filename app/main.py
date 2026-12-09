@@ -1,9 +1,13 @@
 """Kisah & Kalender Budaya: layanan inti (core) untuk STB."""
 import asyncio
 import logging
+import math
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
 
 from . import ai
@@ -79,6 +83,31 @@ app = FastAPI(
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
 for r in (account.router, curation.router, archive.router, calendar.router, sorotan.router):
     app.include_router(r)
+
+
+def _aman_json(x):
+    """NaN/Infinity tidak sah di JSON: tanpa ini, 422 untuk input NaN malah jadi 500 saat diserialisasi."""
+    if isinstance(x, float) and not math.isfinite(x):
+        return str(x)
+    if isinstance(x, dict):
+        return {k: _aman_json(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_aman_json(v) for v in x]
+    return x
+
+
+@app.exception_handler(RequestValidationError)
+async def _validasi_gagal(request: Request, exc: RequestValidationError):
+    # "input" (salinan data klien) dibuang: bisa memuat NaN atau JSON bersarang ribuan tingkat yang
+    # membuat jsonable_encoder kehabisan rekursi. Klien cukup butuh loc dan msg.
+    errors = [{k: v for k, v in e.items() if k != "input"} for e in exc.errors()]
+    return JSONResponse(status_code=422, content={"detail": _aman_json(jsonable_encoder(errors))})
+
+
+@app.exception_handler(OverflowError)
+async def _angka_kebesaran(request: Request, exc: OverflowError):
+    # Jaring pengaman: angka di luar INTEGER SQLite (64-bit) yang lolos batas validasi
+    return JSONResponse(status_code=422, content={"detail": "Angka terlalu besar"})
 
 
 @app.get("/health", tags=["sistem"])

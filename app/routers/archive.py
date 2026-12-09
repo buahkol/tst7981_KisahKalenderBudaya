@@ -15,6 +15,8 @@ router = APIRouter(prefix="/api/stories", tags=["kisah"])
 def fts_query(q: str) -> str | None:
     """Ubah teks bebas jadi query FTS5 yang aman: tiap kata dijadikan frasa berkutip, tanda kutip
     di dalam kata digandakan. Tanpa ini input seperti a"b atau "" memicu syntax error -> HTTP 500."""
+    # Karakter kontrol (mis. \x00) memotong string query di SQLite -> "unterminated string" -> 500
+    q = "".join(ch if ch.isprintable() else " " for ch in q)
     words = [w.replace('"', '""') for w in q.split() if w.replace('"', '').strip()]
     return " ".join(f'"{w}"' for w in words) or None
 
@@ -44,7 +46,7 @@ def list_stories(
     q: str | None = Query(None, description="pencarian teks (FTS5)"),
     sort: str = Query("popular", pattern="^(popular|newest)$"),
     limit: int = Query(20, ge=1, le=100),
-    offset: int = Query(0, ge=0),
+    offset: int = Query(0, ge=0, le=1_000_000),
     conn=Depends(get_db, scope="function"),
 ):
     where, args = ["1=1"], []
@@ -84,7 +86,7 @@ def summaries(
 
 
 @router.get("/nearby")
-def nearby(lat: float, lon: float, radius_km: float = Query(2.0, gt=0, le=50),
+def nearby(lat: float = Query(ge=-90, le=90), lon: float = Query(ge=-180, le=180), radius_km: float = Query(2.0, gt=0, le=50),
            limit: int = Query(20, ge=1, le=100), conn=Depends(get_db, scope="function")):
     """Untuk NusaJalur: kisah bertitik lokasi di sekitar koordinat."""
     a, b, c, d = bbox(lat, lon, radius_km)

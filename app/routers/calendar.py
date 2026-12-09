@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from ..auth import current_user, new_id, optional_user, require_curator
 from ..db import emit, get_db, now_iso
-from ..domain import (EVENT_MAX_DAYS, EVENT_YEAR_MAX, EVENT_YEAR_MIN, FEATURE_MAX_PER_REGION, PENDING_EVENTS_MAX, bbox, feature_until, haversine_km,
+from ..domain import (ATTENDANCE_MAX, EVENT_MAX_DAYS, EVENT_YEAR_MAX, EVENT_YEAR_MIN, FEATURE_MAX_PER_REGION, PENDING_EVENTS_MAX, bbox, feature_until, haversine_km,
                       is_featured, occurrences, validate_point)
 from ..schemas import EventDecisionIn, EventIn, EventPatch, FeatureIn, event_out
 
@@ -39,16 +39,21 @@ def list_events(
     cultural_region: str | None = None,
     from_: str | None = Query(None, alias="from", description="YYYY-MM-DD, default hari ini"),
     to: str | None = Query(None, description="YYYY-MM-DD, default from + 90 hari"),
-    lat: float | None = None,
-    lon: float | None = None,
+    lat: float | None = Query(None, ge=-90, le=90),
+    lon: float | None = Query(None, ge=-180, le=180),
     radius_km: float | None = Query(None, gt=0, le=100),
-    min_attendance: int | None = Query(None, ge=0),
+    min_attendance: int | None = Query(None, ge=0, le=ATTENDANCE_MAX),
     setting: str | None = Query(None, pattern="^(outdoor|indoor)$"),
     conn=Depends(get_db, scope="function"),
 ):
     """Dipakai Jelajah Rute (region_code+tanggal), NusaJalur (lat/lon/radius), SIGAP (min_attendance)."""
     frm = _parse_date(from_, "from") if from_ else date.today()
-    end = _parse_date(to, "to") if to else frm + timedelta(days=90)
+    end = _parse_date(to, "to") if to else None
+    # Acara hanya boleh di tahun EVENT_YEAR_MIN..MAX; tanggal ekstrem (0001, 9999) dulu memicu 500
+    for d in (frm, end):
+        if d is not None and not (EVENT_YEAR_MIN - 1 <= d.year <= EVENT_YEAR_MAX + 1):
+            raise HTTPException(422, f"Tanggal harus di antara tahun {EVENT_YEAR_MIN - 1} dan {EVENT_YEAR_MAX + 1}")
+    end = end or frm + timedelta(days=90)
     if end < frm or (end - frm).days > 400:
         raise HTTPException(422, "Rentang tanggal tidak valid (maks. 400 hari)")
     where, args = ["e.status='published'"], []
@@ -293,7 +298,7 @@ def region_codes(q: str | None = None, conn=Depends(get_db, scope="function")):
 
 
 @router.get("/feed", tags=["feed"])
-def feed(since: int = 0, limit: int = Query(50, ge=1, le=200), conn=Depends(get_db, scope="function")):
+def feed(since: int = Query(0, ge=0, le=2**62), limit: int = Query(50, ge=1, le=200), conn=Depends(get_db, scope="function")):
     """Domain event (opsional): StoryPublished, EventScheduled, dll. Ambil berkala dengan ?since=<seq>."""
     rows = conn.execute(
         "SELECT * FROM domain_events WHERE seq>? AND type IN ('StoryPublished','StoryUnpublished','EventScheduled','EventUnpublished') "

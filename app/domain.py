@@ -135,6 +135,7 @@ def validate_point(lat, lon, required: bool = False) -> None:
 # ---------- Kalender ----------
 EVENT_MAX_DAYS = 90           # acara (termasuk tahunan) paling lama 90 hari; tahunan > 1 tahun = tampil tiap hari
 EVENT_YEAR_MIN, EVENT_YEAR_MAX = 2000, 2100
+ATTENDANCE_MAX = 10_000_000  # perkiraan pengunjung; batas atas mencegah overflow INTEGER SQLite
 PENDING_EVENTS_MAX = 5        # acara in_review per pengguna, mencegah antrean kurator dibanjiri
 FEATURE_MAX_PER_REGION = 3    # Sorotan aktif per wilayah budaya, supaya kalender tidak penuh iklan
 SOROTAN_MAX_WEEKS = 4         # satu pesanan Sorotan paling lama 4 minggu

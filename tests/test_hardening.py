@@ -1,5 +1,6 @@
 # Regresi untuk celah yang ditemukan saat audit (Des 2026). Variabel lingkungan uji ada di conftest.py.
 import asyncio
+import json
 
 import pytest
 from fastapi.testclient import TestClient
@@ -341,3 +342,55 @@ def test_login_throttled_per_account(client):
     assert client.post("/api/auth/login", json={"email": "lain@contoh.id", "password": "x"}).status_code == 401
     account._login_fails.clear()
     assert client.post("/api/auth/login", json={"email": "tebak@contoh.id", "password": "katasandi-benar-1"}).status_code == 200
+
+
+BIG = 10 ** 30
+
+
+def _raw(client, method, url, body: str, headers=None):
+    """Kirim JSON mentah: json= di httpx menolak NaN, padahal klien nakal bisa mengirimnya."""
+    return client.request(method, url, content=body, headers={"content-type": "application/json", **(headers or {})})
+
+
+@pytest.mark.parametrize("url,params", [
+    ("/api/stories", {"offset": BIG}),
+    ("/api/feed", {"since": BIG}),
+    ("/api/events", {"min_attendance": BIG}),
+    ("/api/events", {"lat": "inf", "lon": "107.6"}),
+    ("/api/events", {"from": "0001-01-01"}),
+    ("/api/events", {"from": "9999-12-31"}),
+    ("/api/events", {"to": "9999-12-31"}),
+    ("/api/stories/nearby", {"lat": "inf", "lon": "107.6"}),
+    ("/api/stories/nearby", {"lat": "nan", "lon": "107.6"}),
+])
+def test_extreme_query_params_are_422(client, url, params):
+    # Dulu: overflow INTEGER SQLite, math.cos(inf), atau tahun 0 -> 500
+    assert client.get(url, params=params).status_code == 422
+
+
+def test_search_with_control_chars(client):
+    assert client.get("/api/stories", params={"q": "\x00"}).status_code == 200
+    assert client.get("/api/stories", params={"q": "sang\x00kuriang"}).status_code == 200
+
+
+def test_nan_and_huge_numbers_in_body_are_422(client, tok):
+    # NaN di body: 422-nya dulu gagal diserialisasi (JSON tidak punya NaN) dan berubah jadi 500
+    r = _raw(client, "POST", "/api/auth/login", '{"email": NaN, "password": NaN}')
+    assert r.status_code == 422 and all("input" not in e for e in r.json()["detail"])
+    assert _raw(client, "POST", "/api/auth/register",
+                '{"email": NaN, "password": "katasandi-123", "display_name": "Uu"}').status_code == 422
+    assert _raw(client, "POST", "/api/events/submit",
+                json.dumps(_ev(lat=float("nan"))), tok["u"]).status_code == 422
+    assert client.post("/api/events/submit", headers=tok["u"],
+                       json=_ev(expected_attendance=BIG)).status_code == 422
+    r = client.post("/api/events", headers=tok["c"], json=_ev())
+    eid = r.json()["id"]
+    assert client.patch(f"/api/events/{eid}", headers=tok["c"], json={"expected_attendance": BIG}).status_code == 422
+    assert client.post(f"/api/events/{eid}/feature", headers=tok["c"], json={"weeks": BIG}).status_code == 422
+    assert _raw(client, "POST", f"/api/events/{eid}/feature", '{"weeks": Infinity}', tok["c"]).status_code == 422
+
+
+def test_deeply_nested_json_is_not_500(client):
+    # jsonable_encoder dulu kehabisan rekursi saat menyalin input bersarang ke pesan 422
+    body = '{"email": ' + "[" * 5000 + "]" * 5000 + "}"
+    assert _raw(client, "POST", "/api/auth/login", body).status_code in (400, 422)
