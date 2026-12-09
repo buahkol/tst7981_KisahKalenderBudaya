@@ -129,6 +129,115 @@
                         }
                     }
                 }
+            },
+            "patch": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Update Me",
+                "description": "Ubah nama tampilan dan/atau kode wilayah asal. Field yang tidak dikirim tidak berubah.\nNama di kisah yang sudah terbit tidak ikut berubah (author_display disalin saat terbit).",
+                "operationId": "update_me_api_me_patch",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/ProfilPatch"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/me/password": {
+            "post": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Change Password",
+                "description": "Ganti kata sandi; wajib menyertakan kata sandi lama. Token yang sudah ada tetap berlaku.",
+                "operationId": "change_password_api_me_password_post",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PasswordChangeIn"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
             }
         },
         "/api/me/saved": {
@@ -153,6 +262,47 @@
                                 }
                             ],
                             "title": "Authorization"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/users/{user_id}": {
+            "get": {
+                "tags": [
+                    "akun"
+                ],
+                "summary": "Public Profile",
+                "description": "Profil publik penulis: Euy Points dan tingkat kepercayaan, supaya pembaca bisa memastikan\nseberapa dipercaya penulis sebuah kisah. Tanpa email. Publik, tanpa token.",
+                "operationId": "public_profile_api_users__user_id__get",
+                "parameters": [
+                    {
+                        "name": "user_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "User Id"
                         }
                     }
                 ],
@@ -854,10 +1004,12 @@
                         "required": false,
                         "schema": {
                             "type": "string",
-                            "pattern": "^(popular|newest)$",
+                            "pattern": "^(popular|newest|top)$",
+                            "description": "popular = skor populer, newest = terbaru, top = suara naik dikurangi turun",
                             "default": "popular",
                             "title": "Sort"
-                        }
+                        },
+                        "description": "popular = skor populer, newest = terbaru, top = suara naik dikurangi turun"
                     },
                     {
                         "name": "limit",
@@ -1083,6 +1235,73 @@
                         }
                     }
                 ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/stories/{story_id}/vote": {
+            "put": {
+                "tags": [
+                    "kisah"
+                ],
+                "summary": "Vote Story",
+                "description": "Beri suara naik (1), turun (-1), atau cabut suara (0). Satu suara per pengguna per kisah;\nsuara baru menggantikan yang lama. Suara memengaruhi Euy Points penulis kisah.",
+                "operationId": "vote_story_api_stories__story_id__vote_put",
+                "parameters": [
+                    {
+                        "name": "story_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Story Id"
+                        }
+                    },
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/VoteIn"
+                            }
+                        }
+                    }
+                },
                 "responses": {
                     "200": {
                         "description": "Successful Response",
@@ -3113,6 +3332,59 @@
                 ],
                 "title": "LoginIn"
             },
+            "PasswordChangeIn": {
+                "properties": {
+                    "old_password": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "title": "Old Password"
+                    },
+                    "new_password": {
+                        "type": "string",
+                        "maxLength": 128,
+                        "minLength": 8,
+                        "title": "New Password"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "old_password",
+                    "new_password"
+                ],
+                "title": "PasswordChangeIn"
+            },
+            "ProfilPatch": {
+                "properties": {
+                    "display_name": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 60,
+                                "minLength": 2
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Display Name"
+                    },
+                    "home_region_code": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 20
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Home Region Code"
+                    }
+                },
+                "type": "object",
+                "title": "ProfilPatch",
+                "description": "PATCH /api/me: hanya field yang dikirim yang diubah. home_region_code boleh null (hapus)."
+            },
             "RegisterIn": {
                 "properties": {
                     "email": {
@@ -3505,6 +3777,25 @@
                     "type"
                 ],
                 "title": "ValidationError"
+            },
+            "VoteIn": {
+                "properties": {
+                    "value": {
+                        "type": "integer",
+                        "enum": [
+                            -1,
+                            0,
+                            1
+                        ],
+                        "title": "Value",
+                        "description": "1 = suara naik, -1 = suara turun, 0 = cabut suara"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "value"
+                ],
+                "title": "VoteIn"
             }
         }
     }
