@@ -37,6 +37,14 @@ def test_feed_requires_key(client):
     assert client.get("/api/feed", headers={"X-API-Key": "kkb_ngawur"}).status_code == 401
 
 
+def test_feed_public_switch(client, monkeypatch):
+    monkeypatch.setattr(settings, "feed_public", True)
+    assert client.get("/api/feed").status_code == 200
+    assert client.get("/api/feed", headers={"X-API-Key": "kkb_ngawur"}).status_code == 200
+    monkeypatch.setattr(settings, "feed_public", False)
+    assert client.get("/api/feed").status_code == 401
+
+
 def test_create_list_and_use(client, tok):
     k = _key(client, tok, "Jelajah Rute")
     assert k["key"].startswith("kkb_") and k["key_prefix"] == k["key"][:10] and k["active"] is True

@@ -88,8 +88,11 @@ def hash_api_key(key: str) -> str:
 def require_api_key(x_api_key: str | None = Header(None), conn=Depends(get_db, scope="function")) -> dict:
     """X-API-Key per kelompok mitra (tabel partner_keys, dikelola kurator lewat /api/partner-keys).
     Kunci yang dicabut langsung ditolak 401 tanpa memengaruhi kelompok lain.
-    API_KEYS di .env tetap diterima sebagai kunci operator (partner "operator")."""
+    API_KEYS di .env tetap diterima sebagai kunci operator (partner "operator").
+    FEED_PUBLIC=1 (sementara): tanpa kunci atau kunci salah tetap diterima sebagai partner "publik"."""
     if not x_api_key:
+        if settings.feed_public:
+            return {"key_id": None, "partner": "publik"}
         raise HTTPException(401, "Perlu header X-API-Key. Minta kunci ke kurator Kisah & Kalender Budaya.",
                             headers={"WWW-Authenticate": "ApiKey"})
     row = conn.execute("SELECT id, partner FROM partner_keys WHERE key_hash=? AND revoked_at IS NULL",
@@ -100,4 +103,6 @@ def require_api_key(x_api_key: str | None = Header(None), conn=Depends(get_db, s
         return {"key_id": row["id"], "partner": row["partner"]}
     if any(hmac.compare_digest(x_api_key, k) for k in settings.api_keys):
         return {"key_id": None, "partner": "operator"}
+    if settings.feed_public:
+        return {"key_id": None, "partner": "publik"}
     raise HTTPException(401, "X-API-Key tidak valid atau sudah dicabut", headers={"WWW-Authenticate": "ApiKey"})

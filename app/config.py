@@ -13,6 +13,8 @@ class Settings:
         self.jwt_ttl_hours = int(_env("JWT_TTL_HOURS", "168"))
         # Kunci operator untuk X-API-Key (darurat/tes). Kunci per kelompok dibuat kurator lewat /api/partner-keys
         self.api_keys = {k for k in _env("API_KEYS").split(",") if k}
+        # Sementara: FEED_PUBLIC=1 membuka GET /api/feed tanpa X-API-Key (kunci yang valid tetap dikenali).
+        self.feed_public = _env("FEED_PUBLIC", "0") == "1"
         self.cors_origins = [o for o in _env("CORS_ORIGINS", "*").split(",") if o]
 
         # Kurator pertama dibuat otomatis saat start jika belum ada
