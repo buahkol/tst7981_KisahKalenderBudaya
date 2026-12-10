@@ -37,22 +37,22 @@ CURATED = {
     "sty_seed15": "Makam Pendiri Kota Bandung RA Wiranatakusumah II (Dalem Kaum) Bupati Bandung ke 6 2.jpg",
     "sty_seed16": "Cileunca Lake.jpg",
     "sty_seed19": "Curug Dago.jpg",
-    "sty_seed20": None,
+    "sty_seed20": "Gua Belanda di Tahura-1.jpg",  # Gua Belanda di Tahura Djuanda (bukan yang di Gunung Puntang)
     "sty_wf3c84d0d": "Gunung burangrang @ Villa Alabare - panoramio.jpg",
     "sty_wf502354e": "Gunung Manglayang.jpg",
-    "sty_w822e28dd": None,  # pencarian memberi Stone Garden / Taman Situ Lembang (kota): bukan danaunya
-    "sty_w4c975526": None,
+    "sty_w822e28dd": "Burangrang Tangkuban Parahu Pacet 2022.jpg",  # gunung yang mengelilingi Situ Lembang; danaunya di kawasan militer
+    "sty_w4c975526": "Wawacan Pangeran Dipati Ukur III (page 1 crop).jpg",  # sampul wawacan tentang Dipati Ukur
     "sty_w6e03cc36": "Inggit Garnasih.jpg",
     "sty_wa78024de": "COLLECTIE TROPENMUSEUM Hotel Preanger Bandoeng TMnr 60022731.jpg",
     "sty_wecee406b": "Sri Baduga Museum.JPG",
     "sty_wdd5f9f89": "K.A.R. Bosscha di depan rumahnya di perkebunan teh Malabar, Bandung, tahun 1928.jpg",
     "sty_w3e586c94": "Ansambel Angklung, Calung, dan Drum.jpg",
     "sty_wc0ea2e75": "Closeup of a gong from gamelan degung.jpg",  # pencarian memberi grup di Meksiko
-    "sty_w2072848c": None,  # pencarian memberi foto orang bernama Pantun
-    "sty_w3937f4c0": None,
-    "sty_w43de216f": None,
+    "sty_w2072848c": "Kacapi Suling.jpg",  # kacapi mengiringi carita pantun
+    "sty_w3937f4c0": "Colenak 1.jpg",
+    "sty_w43de216f": "Gula Aren Asli Puncak Pato.jpg",  # belum ada foto borondong di Commons; pakai bahannya
     "sty_wb4563c8f": "Tapai peuyeum Pasar Baru.JPG",  # pencarian memberi tapai beras Sabah
-    "sty_w01102577": None,
+    "sty_w01102577": "Misro 1.jpg",
     # Hasil pencarian yang sudah dicek benar, dikunci supaya tidak berubah bila hasil pencarian bergeser
     "sty_seed06": "Gedung Merdeka (27413383155).jpg",
     "sty_seed12": "Jaipongan Langit Biru 01.jpg",
