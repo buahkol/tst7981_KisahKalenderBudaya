@@ -34,7 +34,7 @@ Layanan tetap berjalan penuh tanpa AI: kiriman langsung masuk antrian kurator de
 - **Endpoint baca** (kisah, acara, wilayah) publik, tanpa token, dibatasi 10 request/detik per IP.
 - **Pengguna aplikasi**: daftar lewat `POST /api/auth/register`, lalu pakai `access_token` sebagai `Authorization: Bearer <token>`.
 - **Kurator**: akun kurator pertama dibuat dari `.env`, kurator lain diangkat lewat `POST /api/users/{id}/role?role=curator`.
-- **Antar-server**: `GET /api/feed` wajib `X-API-Key`, satu kunci per kelompok. Kurator membuat dan mencabut kunci lewat `/api/partner-keys` (lihat "Demo API key per kelompok" di bawah). Endpoint baca lain tetap publik karena dipakai aplikasi mobile, dan kunci di dalam APK tidak bisa dirahasiakan.
+- **Antar-server**: `GET /api/feed` wajib `X-API-Key`, satu kunci per kelompok. **Sementara**, selama `FEED_PUBLIC=1` di `.env`, feed juga bisa dibaca tanpa kunci; kembalikan ke `0` untuk mewajibkan kunci lagi. Kurator membuat dan mencabut kunci lewat `/api/partner-keys` (lihat "Demo API key per kelompok" di bawah). Endpoint baca lain tetap publik karena dipakai aplikasi mobile, dan kunci di dalam APK tidak bisa dirahasiakan.
 
 ## Contoh request
 
@@ -108,15 +108,19 @@ docker-compose.yml
 | Kurator | `GET /api/event-queue`, `POST /api/event-queue/{id}/decision`, `POST /api/events/{id}/feature` | JWT kurator |
 | Sorotan | `GET /api/sorotan/info`, `GET /api/events/featured` (publik); `POST /api/events/{id}/sorotan-orders`, `POST /api/sorotan-orders/{id}/paid` (penyelenggara); `GET /api/sorotan-queue`, `POST /api/sorotan-queue/{id}/decision` (kurator) | lihat docs/API.md §6.5 |
 | Semua | `GET /api/regions`, `GET /api/regions/codes?q=` | publik |
-| Layanan mitra | `GET /api/feed?since=` (perubahan kisah dan acara) | `X-API-Key` per kelompok |
+| Layanan mitra | `GET /api/feed?since=` (perubahan kisah dan acara) | `X-API-Key` per kelompok (opsional selama `FEED_PUBLIC=1`) |
 | Kurator | `POST /api/partner-keys`, `GET /api/partner-keys`, `DELETE /api/partner-keys/{id}` | JWT kurator |
 
 Aturan domain yang ditegakkan: isi 150–3.000 karakter, minimal satu sumber atau `oral_knowledge=true`, batas 5 kiriman per 24 jam,
 kontributor tidak bisa menerbitkan kirimannya sendiri, alasan wajib saat tolak atau minta revisi, kandidat duplikat wajib diputuskan
-(`duplicate_resolution.kind` = `distinct`, `linked`, atau `duplicate`), skor populer = dibaca 7 hari + 3 × disimpan,
+(`duplicate_resolution.kind` = `distinct`, `linked`, atau `duplicate`), skor populer = dibaca 7 hari + 3 × disimpan + 5 × (suara naik − suara turun), dengan dorongan kecil dari tingkat penulis
+(Penutur +1, Penjaga Kisah +2, Sesepuh +3 setara suara naik) saat mengurutkan `sort=popular` dan `sort=top`,
 label warga lokal jika wilayah budaya kisah sama dengan wilayah budaya asal kontributor.
 Acara yang diajukan pengguna masuk `in_review` dan baru tampil setelah disetujui kurator (kurator boleh
-mengoreksi `expected_attendance`). Sorotan (listing berbayar, transfer manual) maksimal 3 per wilayah budaya dan
+mengoreksi `expected_attendance`). Perubahan oleh penyelenggara pada acara yang sudah terbit disimpan sebagai
+`pending_changes` dan ditinjau ulang, sementara versi lama tetap tampil di kalender sampai perubahan disetujui.
+Antrean acara kurator diurutkan menurut urgensi: acara bersorotan dulu, lalu acara yang berlangsung dalam 14 hari
+(terdekat dulu), lalu yang paling lama menunggu. Sorotan (listing berbayar, transfer manual) maksimal 3 per wilayah budaya dan
 hanya menambah `featured: true`, tanpa mengubah urutan `/api/events`. Penyelenggara memesan Sorotan sendiri:
 server memberi nominal + kode unik 3 digit, penyelenggara transfer lalu konfirmasi, kurator mencocokkan mutasi
 dan mengaktifkan. Pesanan yang berjalan menahan slot wilayah; yang tidak dibayar dalam 24 jam kedaluwarsa.
@@ -133,7 +137,7 @@ BASE=https://ciciclaypot.stei.fun
 KURATOR=$(curl -s -X POST $BASE/api/auth/login -H 'Content-Type: application/json' \
   -d '{"email":"<email kurator>","password":"<sandi kurator>"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
 
-# 1. Tanpa kunci: 401
+# 1. Tanpa kunci: 401 (200 kalau FEED_PUBLIC=1)
 curl -i "$BASE/api/feed?since=0&limit=5"
 
 # 2. Kurator membuat satu kunci per kelompok (kunci utuh hanya tampil sekali)
