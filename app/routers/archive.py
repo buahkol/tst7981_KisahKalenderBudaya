@@ -6,7 +6,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from ..auth import current_user, optional_user, require_curator
 from ..db import emit, get_db, now_iso
-from ..domain import bbox, haversine_km, recompute_popularity, recount_votes, check_can_vote
+from ..domain import (VOTE_WEIGHT, author_boost_sql, bbox, check_can_vote, haversine_km, recompute_popularity,
+                      recount_votes)
 from ..schemas import TakedownIn, VoteIn, story_out
 
 router = APIRouter(prefix="/api/stories", tags=["kisah"])
@@ -48,7 +49,8 @@ def list_stories(
                                description="community = tulisan warga, seed = kisah awal dari tim"),
     local_only: bool = Query(False, description="hanya kisah berlabel warga lokal"),
     sort: str = Query("popular", pattern="^(popular|newest|top)$",
-                      description="popular = skor populer, newest = terbaru, top = suara naik dikurangi turun"),
+                      description="popular = skor populer (dibaca, disimpan, suara) + dorongan tingkat penulis, "
+                                  "newest = terbaru, top = suara naik dikurangi turun + dorongan tingkat penulis"),
     limit: int = Query(20, ge=1, le=100),
     offset: int = Query(0, ge=0, le=1_000_000),
     conn=Depends(get_db, scope="function"),
@@ -70,11 +72,17 @@ def list_stories(
     if match:
         where.append("s.id IN (SELECT story_id FROM stories_fts WHERE stories_fts MATCH ?)")
         args.append(match)
-    order = {"popular": "s.popularity DESC, s.published_at DESC",
-             "top": "(s.upvotes - s.downvotes) DESC, s.published_at DESC"}.get(sort, "s.published_at DESC")
     sql = f"FROM stories s JOIN region_codes rc ON rc.code=s.region_code WHERE {' AND '.join(where)}"
     total = conn.execute(f"SELECT COUNT(*) {sql}", args).fetchone()[0]
-    rows = conn.execute(f"SELECT s.* {sql} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit, offset)).fetchall()
+    # Dorongan tingkat penulis (lihat TIER_BOOST): di Teratas setara n suara naik, di Populer setara
+    # n x VOTE_WEIGHT poin popularitas, supaya bobotnya sama di kedua urutan.
+    boost_join, boost = author_boost_sql("s")
+    order = {"popular": f"s.popularity + {VOTE_WEIGHT} * {boost} DESC, s.published_at DESC",
+             "top": f"(s.upvotes - s.downvotes) + {boost} DESC, s.published_at DESC"}.get(sort, "s.published_at DESC")
+    rows = conn.execute(
+        f"SELECT s.* FROM stories s JOIN region_codes rc ON rc.code=s.region_code {boost_join if sort != 'newest' else ''} "
+        f"WHERE {' AND '.join(where)} ORDER BY {order} LIMIT ? OFFSET ?", (*args, limit, offset),
+    ).fetchall()
     return {"total": total, "items": [story_out(r, full=False) for r in rows]}
 
 
@@ -166,6 +174,7 @@ def vote_story(story_id: str, body: VoteIn, user=Depends(current_user), conn=Dep
             (user["id"], story_id, body.value, now_iso()),
         )
     recount_votes(conn, story_id)
+    recompute_popularity(conn, story_id)  # suara ikut menentukan popularitas
     r = conn.execute("SELECT upvotes, downvotes FROM stories WHERE id=?", (story_id,)).fetchone()
     return {"story_id": story_id, "my_vote": body.value, "upvotes": r["upvotes"], "downvotes": r["downvotes"],
             "score": r["upvotes"] - r["downvotes"]}

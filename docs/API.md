@@ -191,8 +191,8 @@ These appear inside multiple responses. `null` fields are always present unless 
 - `author_id` is the contributor's user id (open `/api/users/{author_id}` for their Euy Points);
   `null` for seed stories
 - `upvotes` / `downvotes` are reader votes; `score = upvotes − downvotes`. They feed the author's
-  Euy Points, not `popularity`
-- `read_count_7d` and `save_count` feed `popularity = read_count_7d + 3 × save_count`
+  Euy Points and `popularity`
+- `popularity = read_count_7d + 3 × save_count + 5 × score`
 - `image_*` are `null` when a story has no photo. Seed-story photos are free files from Wikimedia
   Commons (`scripts/commons_images.py`); clients must show `image_credit` + `image_license` and link
   to `image_page` wherever the photo is shown in full
@@ -295,7 +295,7 @@ Liveness + dataset counters. Useful for uptime checks and "is AI available" stat
 | `q` | string | – | full-text search (SQLite FTS5); words are AND-ed |
 | `origin` | `community\|seed` | – | community submissions only, or seed stories only |
 | `local_only` | bool | `false` | only stories with `local_label = true` |
-| `sort` | `popular\|newest\|top` | `popular` | popularity desc, then newest; newest only; or `score` desc |
+| `sort` | `popular\|newest\|top` | `popular` | popularity + author boost desc, then newest; newest only; or `score` + author boost desc (see 8) |
 | `limit` | int 1–100 | 20 | page size |
 | `offset` | int ≥0 | 0 | page offset |
 
@@ -711,8 +711,12 @@ Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, o
 
 ## 8. Domain rules worth knowing as a consumer
 
-- **Popularity** = reads in the last 7 rolling days + 3 × saves. Recomputed hourly and on read/save.
-  Do not treat it as an all-time view count.
+- **Popularity** = reads in the last 7 rolling days + 3 × saves + 5 × net votes. Recomputed hourly and
+  on read/save/vote. Do not treat it as an all-time view count.
+- **Author boost** in `sort=popular` and `sort=top`: stories by a Penutur get the equivalent of 1 extra
+  upvote, Penjaga Kisah 2, Sesepuh 3 (in `popular` one upvote = 5 popularity points). Pendatang, Warga
+  and seed stories get none. It only breaks near-ties; a story ahead by more than the boost stays
+  ahead. The stored `popularity` and `score` fields do not include it.
 - **Euy Points** (trust of an author) = 10 × published stories + net votes on them; see 6.6.
 - **Local label** (`local_label`) means the story's cultural region matches the contributor's home
   cultural region — a provenance signal, not a verification badge.

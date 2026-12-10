@@ -17,6 +17,7 @@ RECURRENCES = {"annual", "once"}
 BODY_MIN, BODY_MAX = 150, 3000
 SUMMARY_MAX_WORDS = 80
 SAVE_WEIGHT = 3
+VOTE_WEIGHT = 5  # satu suara bersih (naik - turun) setara 5 kali dibaca dalam seminggu
 DRAFTS_MAX = 20  # draft per pengguna; draft tidak kena batas kiriman harian, jadi tanpa ini disk STB bisa dibanjiri
 
 
@@ -98,7 +99,7 @@ def curation_check(sub: dict, curator: dict, decision: str, duplicate_resolution
 
 # ---------- Arsip & Popularitas ----------
 def recompute_popularity(conn, story_id: str | None = None) -> None:
-    """PopularityPolicy: popularity = read_count_7d + 3 x save_count."""
+    """PopularityPolicy: popularity = read_count_7d + 3 x save_count + 5 x (upvotes - downvotes)."""
     since = (date.today() - timedelta(days=6)).isoformat()
     where, args = ("WHERE id=?", (story_id,)) if story_id else ("", ())
     conn.execute(
@@ -109,7 +110,10 @@ def recompute_popularity(conn, story_id: str | None = None) -> None:
             {where}""",
         (since, *args),
     )
-    conn.execute(f"UPDATE stories SET popularity = read_count_7d + {SAVE_WEIGHT} * save_count {where}", args)
+    conn.execute(
+        f"UPDATE stories SET popularity = read_count_7d + {SAVE_WEIGHT} * save_count"
+        f" + {VOTE_WEIGHT} * (upvotes - downvotes) {where}", args,
+    )
 
 
 # ---------- Suara & Euy Points ----------
@@ -124,6 +128,23 @@ TRUST_LEVELS = [
     (150, "Penjaga Kisah"),
     (400, "Sesepuh"),
 ]
+
+
+# Dorongan urutan dari tingkat penulis, dalam satuan "suara naik tambahan". Kecil dengan sengaja:
+# cukup untuk memecah skor yang mirip, tidak sampai mengalahkan kisah yang jelas lebih disukai pembaca.
+# Pendatang dan Warga tidak mendapat dorongan supaya akun baru tidak bisa langsung memanfaatkannya.
+TIER_BOOST = {"Penutur": 1, "Penjaga Kisah": 2, "Sesepuh": 3}
+
+
+def author_boost_sql(story_alias: str = "s") -> tuple[str, str]:
+    """(JOIN, ekspresi) untuk dorongan tingkat penulis tiap kisah, dihitung dari Euy Points saat ini.
+
+    Ekspresi bernilai 0 untuk kisah tanpa penulis (kisah awal tim). Rumus poin sama dengan euy_points."""
+    join = (f"LEFT JOIN (SELECT author_id, {EUY_PER_STORY} * COUNT(*) + SUM(upvotes - downvotes) AS ep "
+            f"FROM stories WHERE author_id IS NOT NULL GROUP BY author_id) ae ON ae.author_id = {story_alias}.author_id")
+    cases = " ".join(f"WHEN ae.ep >= {min_pts} THEN {TIER_BOOST[name]}"
+                     for min_pts, name in reversed(TRUST_LEVELS) if name in TIER_BOOST)
+    return join, f"(CASE {cases} ELSE 0 END)"
 
 
 def recount_votes(conn, story_id: str) -> None:

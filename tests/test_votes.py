@@ -144,6 +144,58 @@ def test_new_account_cannot_vote(client, ctx):
     client.put(f"/api/stories/{ctx['story_id']}/vote", headers=auth(baru["access_token"]), json={"value": 0})
 
 
+def test_votes_count_toward_popularity(client, ctx):
+    sid = ctx["story_id"]
+    client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p1"]), json={"value": 1})
+    client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p2"]), json={"value": 1})
+    s = client.get(f"/api/stories/{sid}?count_read=false").json()
+    assert s["score"] == 2
+    assert s["popularity"] == s["read_count_7d"] + 3 * s["save_count"] + 5 * 2
+    client.put(f"/api/stories/{sid}/vote", headers=auth(ctx["p2"]), json={"value": -1})
+    s = client.get(f"/api/stories/{sid}?count_read=false").json()
+    assert s["popularity"] == s["read_count_7d"] + 3 * s["save_count"] + 5 * 0
+    for p in ("p1", "p2"):
+        client.put(f"/api/stories/{sid}/vote", headers=auth(ctx[p]), json={"value": 0})
+
+
+def tambah_kisah(conn, sid, author_id, popularity=0, upvotes=0, published_at="2026-01-01T00:00:00+00:00"):
+    conn.execute(
+        "INSERT INTO stories(id, region_code, type, title, body, summary, origin, author_id, author_display, "
+        "popularity, upvotes, published_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+        (sid, "32.73.19", "tradisi", f"Kisah {sid}", BODY, "ringkas", "community", author_id, "Uji",
+         popularity, upvotes, published_at),
+    )
+
+
+def test_author_tier_boosts_ranking(client):
+    """Penutur (6 kisah = 60 poin) mendapat dorongan setara 1 suara; Warga (1 kisah) tidak."""
+    senior = daftar(client, "senior-urut@test.id", "Penutur Senior")["user"]["id"]
+    junior = daftar(client, "junior-urut@test.id", "Warga Junior")["user"]["id"]
+    ids = [f"sty_urut_isi{i}" for i in range(5)] + ["sty_urut_senior", "sty_urut_junior"]
+    with tx() as conn:
+        for sid in ids[:5]:
+            tambah_kisah(conn, sid, senior)
+        tambah_kisah(conn, "sty_urut_senior", senior, popularity=100000, upvotes=0)
+        # kisah junior lebih baru, jadi tanpa dorongan ia menang saat skornya sama
+        tambah_kisah(conn, "sty_urut_junior", junior, popularity=100000, upvotes=0,
+                     published_at="2026-06-01T00:00:00+00:00")
+    try:
+        assert client.get(f"/api/users/{senior}").json()["trust"]["name"] == "Penutur"
+        urut = lambda q: [i["id"] for i in client.get(f"/api/stories?{q}&limit=100").json()["items"]]
+        pop = urut("sort=popular")
+        assert pop[:2] == ["sty_urut_senior", "sty_urut_junior"]
+        top = urut("sort=top&region_code=32.73.19")
+        assert top.index("sty_urut_senior") < top.index("sty_urut_junior")
+        assert urut("sort=newest").index("sty_urut_junior") < urut("sort=newest").index("sty_urut_senior")
+        # dorongannya kecil: selisih lebih dari 1 suara (5 poin popularitas) tetap mengalahkannya
+        with tx() as conn:
+            conn.execute("UPDATE stories SET popularity=100006 WHERE id='sty_urut_junior'")
+        assert urut("sort=popular")[:2] == ["sty_urut_junior", "sty_urut_senior"]
+    finally:
+        with tx() as conn:
+            conn.executemany("DELETE FROM stories WHERE id=?", [(i,) for i in ids])
+
+
 def test_takedown_removes_points(client, ctx):
     sid, uid = ctx["story_id"], ctx["penulis"]["user"]["id"]
     r = client.post(f"/api/stories/{sid}/takedown", headers=auth(ctx["kur"]), json={"reason": "Uji penurunan"})

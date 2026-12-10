@@ -1230,11 +1230,11 @@
                         "schema": {
                             "type": "string",
                             "pattern": "^(popular|newest|top)$",
-                            "description": "popular = skor populer, newest = terbaru, top = suara naik dikurangi turun",
+                            "description": "popular = skor populer (dibaca, disimpan, suara) + dorongan tingkat penulis, newest = terbaru, top = suara naik dikurangi turun + dorongan tingkat penulis",
                             "default": "popular",
                             "title": "Sort"
                         },
-                        "description": "popular = skor populer, newest = terbaru, top = suara naik dikurangi turun"
+                        "description": "popular = skor populer (dibaca, disimpan, suara) + dorongan tingkat penulis, newest = terbaru, top = suara naik dikurangi turun + dorongan tingkat penulis"
                     },
                     {
                         "name": "limit",
