@@ -197,7 +197,7 @@ def test_ai_crash_marks_failed(client, tok, monkeypatch):
     assert client.get(f"/api/submissions/{sub['id']}", headers=tok["c"]).json()["ai_status"] == "failed"
 
 
-def test_organizer_edits_own_event_and_it_goes_back_to_review(client, tok):
+def test_organizer_edit_waits_for_review_while_old_version_stays(client, tok):
     other = auth(client.post("/api/auth/register", json={"email": "eo2@test.id", "password": "eo2-rahasia",
                                                           "display_name": "EO Lain"}).json()["access_token"])
     ev = client.post("/api/events/submit", headers=tok["u"], json=_ev(name="Pentas Milik EO")).json()
@@ -213,21 +213,44 @@ def test_organizer_edits_own_event_and_it_goes_back_to_review(client, tok):
                 json={"decision": "published", "expected_attendance": 300})
     assert client.patch(f"/api/events/{eid}", headers=other, json={"name": "Dibajak"}).status_code == 403
 
-    # sudah terbit: perubahan dari penyelenggara -> kembali in_review dan hilang dari kalender
+    # sudah terbit: perubahan dari penyelenggara disimpan terpisah, versi lama tetap tampil
+    lama = client.get(f"/api/events/{eid}").json()
     r = client.patch(f"/api/events/{eid}", headers=tok["u"], json={"start_date": "2027-01-11",
                                                                     "end_date": "2027-01-11"})
-    assert r.status_code == 200 and r.json()["status"] == "in_review" and r.json()["review_note"] is None
-    win = "from=2027-01-01&to=2027-01-31"
-    assert all(i["id"] != eid for i in client.get(f"/api/events?{win}").json()["items"])
-    assert any(i["type"] == "EventUnpublished" and i["payload"]["event_id"] == eid
-               for i in client.get("/api/feed?limit=200", headers=OPERATOR).json()["items"])
-    assert any(i["id"] == eid for i in client.get("/api/event-queue", headers=tok["c"]).json()["items"])
+    assert r.status_code == 200 and r.json()["status"] == "published"
+    assert r.json()["pending_changes"] == {"start_date": "2027-01-11", "end_date": "2027-01-11"}
+    publik = client.get(f"/api/events/{eid}").json()
+    assert publik["start_date"] == lama["start_date"] and "pending_changes" not in publik
+    assert not any(i["type"] == "EventUnpublished" and i["payload"]["event_id"] == eid
+                   for i in client.get("/api/feed?limit=200", headers=OPERATOR).json()["items"])
+    q = {i["id"]: i for i in client.get("/api/event-queue", headers=tok["c"]).json()["items"]}
+    assert q[eid]["review_kind"] == "edit"
 
-    # disetujui lagi -> tampil; perubahan oleh kurator tidak mengubah status
+    # mengubah lagi menggabungkan perubahan; mengembalikan ke nilai lama menghapusnya dari daftar
+    r = client.patch(f"/api/events/{eid}", headers=tok["u"], json={"location_text": "Gedung C"})
+    assert set(r.json()["pending_changes"]) == {"start_date", "end_date", "location_text"}
+    r = client.patch(f"/api/events/{eid}", headers=tok["u"], json={"location_text": lama["location_text"]})
+    assert set(r.json()["pending_changes"]) == {"start_date", "end_date"}
+
+    # disetujui -> perubahan diterapkan; perubahan oleh kurator langsung berlaku tanpa tinjauan
     client.post(f"/api/event-queue/{eid}/decision", headers=tok["c"], json={"decision": "published"})
+    ev = client.get(f"/api/events/{eid}", headers=tok["u"]).json()
+    assert ev["start_date"] == "2027-01-11" and ev["pending_changes"] is None
     r = client.patch(f"/api/events/{eid}", headers=tok["c"], json={"location_text": "Gedung B"})
-    assert r.json()["status"] == "published"
+    assert r.json()["status"] == "published" and r.json()["location_text"] == "Gedung B"
+    win = "from=2027-01-01&to=2027-01-31"
     assert any(i["id"] == eid for i in client.get(f"/api/events?{win}").json()["items"])
+
+    # ditolak -> perubahan dibuang, acara tetap dengan data lama, alasan sampai ke penyelenggara
+    client.patch(f"/api/events/{eid}", headers=tok["u"], json={"name": "Nama Asal-asalan"})
+    r = client.post(f"/api/event-queue/{eid}/decision", headers=tok["c"],
+                    json={"decision": "rejected", "reason": "Nama tidak sesuai"})
+    assert r.status_code == 200, r.text
+    ev = client.get(f"/api/events/{eid}", headers=tok["u"]).json()
+    assert ev["status"] == "published" and ev["name"] == "Pentas Milik EO" and ev["pending_changes"] is None
+    assert ev["review_note"] == "Nama tidak sesuai"
+    assert client.post(f"/api/event-queue/{eid}/decision", headers=tok["c"],
+                       json={"decision": "published"}).status_code == 409
 
     # acara yang ditolak bisa diperbaiki dan otomatis diajukan ulang
     ev2 = client.post("/api/events/submit", headers=tok["u"], json=_ev(name="Acara Ditolak")).json()["id"]

@@ -173,6 +173,13 @@ MIGRATIONS = {
         # Tanggal acara bersorotan masuk tinjauan ulang karena diubah penyelenggara. Saat disetujui lagi,
         # sisa masa Sorotan yang tertahan dikembalikan (lihat decide_event), lalu kolom ini dikosongkan.
         ("featured_paused_since", "TEXT"),
+        # Perubahan dari penyelenggara untuk acara yang sudah terbit (JSON kolom -> nilai baru). Selama
+        # ditinjau, acara tetap tampil dengan data lama; disetujui = diterapkan, ditolak = dibuang.
+        ("pending_changes", "TEXT"),
+        ("pending_since", "TEXT"),
+        # Kapan acara mulai menunggu kurator (ajuan baru / diajukan ulang). Tidak bergeser saat acara
+        # diubah lagi selama menunggu, supaya penyelenggara tidak terlempar ke belakang antrean.
+        ("review_requested_at", "TEXT"),
     ],
     "story_submissions": [
         # Foto kiriman (link https) beserta pemilik/pembuatnya dan lisensinya; disalin ke kisah saat terbit.

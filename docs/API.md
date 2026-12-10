@@ -546,12 +546,16 @@ Other endpoints:
   orders and payment records are kept. Unpaid orders (`awaiting_payment`) are cancelled; orders awaiting
   verification stay in the curator queue. A deleted published event emits `EventUnpublished` with
   `reason: "deleted"`.
-- `PATCH /api/events/{id}`: curators may edit any event and its status is kept. The organizer who
-  proposed it may edit their own event; if it was `published` or `rejected` it goes back to
-  `in_review` (hidden from the calendar, counts toward the 5 pending limit) and a published one emits
-  `EventUnpublished`. An active Sorotan is paused (`featured_paused_since`, owner view) and keeps its
-  regional slot; when the curator publishes the event again, the days left at the pause are counted
-  from that day (`featured_until` moves forward, never back). Others get `403` (published) or `404` (not published).
+- `PATCH /api/events/{id}`: curators may edit any event; the change applies at once and the status is kept.
+  The organizer who proposed it may edit their own event:
+  - `published`: the change is stored as `pending_changes` (owner view, `{ field: new value }`) and the
+    event **keeps showing with its current data**, Sorotan included, until a curator decides. Editing
+    again merges into the pending change; setting a field back to its live value drops it. A pending
+    change counts toward the 5 pending limit. Nothing is emitted until it is approved.
+  - `rejected`: goes back to `in_review`. `in_review`: edited in place, stays `in_review`.
+
+  Others get `403` (published) or `404` (not published). Events paused under the old rule
+  (`featured_paused_since` set, status `in_review`) still get their remaining Sorotan days back when published.
 - Event validation: `source_url` must be `http(s)://`; `image_url` (optional photo) must be `https://`; years 2000–2100; duration at most 90 days.
   In `PATCH`, sending `null` for a required field returns `422` (only `description`/`source_url`/
   `image_url` can be cleared).
@@ -561,14 +565,22 @@ Other endpoints:
 Any logged-in user (e.g. an event organizer) can propose an event; a curator reviews it before it appears.
 
 - `POST /api/events/submit` — same body as `POST /api/events`; returns the event with `status: "in_review"`.
-  Max 5 events `in_review` per user (`429`).
+  Max 5 events awaiting review (new or pending change) per user (`429`).
 - `GET /api/events/mine` — `{ items: [ { ...Event, status, review_note, featured_until } ] }`.
 - `GET /api/events/{id}` — events not yet `published` return `404` except to their proposer or a curator.
-- `GET /api/event-queue` (curator) — events with `status = in_review`.
+- `GET /api/event-queue` (curator) — new events (`status = in_review`) and published events with
+  `pending_changes`, most urgent first. Each item adds `review_kind` (`new|edit`) and
+  `urgency: { featured, days_until, waiting_since }`. Order: events with a running (or paused) Sorotan;
+  then events happening within 14 days, nearest first (`days_until` 0 = ongoing; for an edit, the nearer
+  of the live and proposed dates); then the longest waiting. `waiting_since` does not move when the
+  organizer edits again while waiting.
 - `POST /api/event-queue/{id}/decision` (curator) — body `{ decision: "published"|"rejected", reason?, expected_attendance? }`:
   - `reason` **required** when rejecting; a curator cannot review an event they proposed (`403`)
   - `expected_attendance` lets the curator set the figure partners such as SIGAP rely on
   - publishing emits `EventScheduled`; nothing is emitted while the event is `in_review`
+  - for a pending change (`review_kind: edit`): `published` applies it (emits `EventScheduled` with
+    `updated: true`); `rejected` discards it, the event stays published with its old data and
+    `review_note` tells the organizer why. Sorotan is not touched either way
 - `POST /api/events/{id}/feature` (curator) — body `{ weeks: 1..12 }`, after the organizer's payment is
   confirmed (MVP: manual transfer). Sets `featured_until`; an active highlight is extended from its end.
   At most **3** active Sorotan per cultural region (`409` when full); only `published` events (`409` otherwise).

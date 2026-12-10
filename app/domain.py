@@ -250,7 +250,8 @@ def validate_point(lat, lon, required: bool = False) -> None:
 EVENT_MAX_DAYS = 90           # acara (termasuk tahunan) paling lama 90 hari; tahunan > 1 tahun = tampil tiap hari
 EVENT_YEAR_MIN, EVENT_YEAR_MAX = 2000, 2100
 ATTENDANCE_MAX = 10_000_000  # perkiraan pengunjung; batas atas mencegah overflow INTEGER SQLite
-PENDING_EVENTS_MAX = 5        # acara in_review per pengguna, mencegah antrean kurator dibanjiri
+PENDING_EVENTS_MAX = 5        # acara menunggu tinjauan (baru atau perubahan) per pengguna, mencegah antrean dibanjiri
+REVIEW_URGENT_DAYS = 14       # di antrean kurator, acara yang berlangsung dalam 14 hari didahulukan
 FEATURE_MAX_PER_REGION = 3    # Sorotan aktif per wilayah budaya, supaya kalender tidak penuh iklan
 SOROTAN_MAX_WEEKS = 4         # satu pesanan Sorotan paling lama 4 minggu
 SOROTAN_OPEN_ORDERS_MAX = 3   # pesanan belum selesai per pengguna
@@ -278,6 +279,35 @@ def resume_feature(featured_until: str | None, paused_since: str | None, today: 
     if remaining <= 0:
         return featured_until
     return max(until, today + timedelta(days=remaining - 1)).isoformat()
+
+
+def next_occurrence(ev: dict, today: date | None = None) -> tuple[date, date] | None:
+    """Kemunculan acara yang sedang berlangsung atau terdekat (hingga ~13 bulan ke depan)."""
+    today = today or date.today()
+    occ = next(iter(occurrences(ev, today, today + timedelta(days=400))), None)
+    return (occ[0], occ[1]) if occ else None
+
+
+def review_urgency(row: dict, pending: dict | None, today: date | None = None) -> dict:
+    """Seberapa mendesak sebuah acara di antrean kurator.
+
+    - featured: Sorotan berbayar sedang berjalan (atau dijeda, data lama) -> paling atas
+    - days_until: hari menuju kemunculan terdekat, 0 jika sedang berlangsung, None jika sudah lewat.
+      Untuk perubahan, diambil yang lebih dekat antara tanggal lama (yang sedang tampil) dan tanggal baru.
+    - waiting_since: sejak kapan acara menunggu kurator
+    Urutan: featured dulu, lalu acara dalam REVIEW_URGENT_DAYS hari (terdekat dulu), lalu yang paling lama menunggu."""
+    today = today or date.today()
+    versions = [row] + ([{**row, **pending}] if pending else [])
+    days = [(occ[0] - today).days if occ[0] > today else 0
+            for occ in (next_occurrence(v, today) for v in versions) if occ]
+    featured = is_featured(row["featured_until"], today) or bool(row["featured_paused_since"])
+    waiting = (row["pending_since"] if pending else None) or row["review_requested_at"] or row["updated_at"]
+    return {"featured": featured, "days_until": min(days) if days else None, "waiting_since": waiting}
+
+
+def urgency_sort_key(u: dict) -> tuple:
+    soon = u["days_until"] is not None and u["days_until"] <= REVIEW_URGENT_DAYS
+    return (not u["featured"], u["days_until"] if soon else REVIEW_URGENT_DAYS + 1, u["waiting_since"] or "")
 
 
 def sorotan_window(ev: dict, current: str | None, today: date | None = None) -> tuple[int, date | None]:

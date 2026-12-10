@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 
 from app.config import settings
 from app.db import tx
-from app.domain import resume_feature, sorotan_window
+from app.domain import resume_feature, review_urgency, sorotan_window, urgency_sort_key
 from app.main import app
 
 BODY = ("Di Kampung Jelekong ada kisah tentang seorang penabuh kendang yang setiap malam Jumat "
@@ -132,8 +132,8 @@ def test_sorotan_window_rules():
     assert weeks == 4 and end == date(2027, 8, 17)
 
 
-# ---------- T2: Sorotan dijeda selama acara ditinjau ulang ----------
-def test_sorotan_paused_while_organizer_edit_is_reviewed(client, tok):
+# ---------- T2: Sorotan tetap tampil (data lama) selama perubahan ditinjau ----------
+def test_sorotan_keeps_showing_while_organizer_edit_is_reviewed(client, tok):
     eid = _published(client, tok, "Acara Diubah", "32.73.02", days=40)
     _sorot(client, tok, eid, 2)
     until = client.get(f"/api/events/{eid}", headers=tok["eo"]).json()["featured_until"]
@@ -141,19 +141,86 @@ def test_sorotan_paused_while_organizer_edit_is_reviewed(client, tok):
     r = client.patch(f"/api/events/{eid}", headers=tok["eo"], json={"description": "Deskripsi baru"})
     assert r.status_code == 200, r.text
     ev = r.json()
-    assert ev["status"] == "in_review" and ev["featured_paused_since"] == date.today().isoformat()
-    assert ev["featured"] is False  # tidak tampil selama ditinjau
-    assert all(i["id"] != eid for i in client.get("/api/events/featured").json()["items"])
+    assert ev["status"] == "published" and ev["featured"] is True and ev["featured_paused_since"] is None
+    feat = {i["id"]: i for i in client.get("/api/events/featured").json()["items"]}
+    assert eid in feat and feat[eid]["description"] != "Deskripsi baru"  # versi lama yang tampil
 
-    # 5 hari tertahan di tinjauan
+    r = client.post(f"/api/event-queue/{eid}/decision", headers=tok["c"], json={"decision": "published"})
+    assert r.status_code == 200, r.text
+    ev = client.get(f"/api/events/{eid}", headers=tok["eo"]).json()
+    assert ev["description"] == "Deskripsi baru" and ev["featured_until"] == until  # masa Sorotan tidak berubah
+
+
+def test_legacy_paused_sorotan_still_resumes(client, tok):
+    """Acara yang dijeda dengan aturan lama (sebelum pending_changes) tetap dilanjutkan saat disetujui."""
+    eid = _published(client, tok, "Acara Jeda Lama", "32.04.08", days=40)
+    _sorot(client, tok, eid, 2)
+    until = client.get(f"/api/events/{eid}", headers=tok["eo"]).json()["featured_until"]
     paused = (date.today() - timedelta(days=5)).isoformat()
     with tx() as conn:
-        conn.execute("UPDATE cultural_events SET featured_paused_since=? WHERE id=?", (paused, eid))
+        conn.execute("UPDATE cultural_events SET status='in_review', featured_paused_since=? WHERE id=?", (paused, eid))
     r = client.post(f"/api/event-queue/{eid}/decision", headers=tok["c"], json={"decision": "published"})
     assert r.status_code == 200, r.text
     ev = client.get(f"/api/events/{eid}", headers=tok["eo"]).json()
     assert ev["featured_paused_since"] is None and ev["featured"] is True
     assert ev["featured_until"] == (date.fromisoformat(until) + timedelta(days=5)).isoformat()
+
+
+# ---------- Antrean acara: paling mendesak dulu ----------
+def _baris(start, end=None, recurrence="once", featured_until=None, paused=None, waiting="2026-12-01T00:00:00+00:00"):
+    return {"start_date": start, "end_date": end or start, "recurrence": recurrence, "featured_until": featured_until,
+            "featured_paused_since": paused, "pending_since": None, "review_requested_at": waiting,
+            "updated_at": waiting}
+
+
+def test_review_urgency_rules():
+    today = date(2026, 12, 10)
+    assert review_urgency(_baris("2026-12-13"), None, today)["days_until"] == 3
+    assert review_urgency(_baris("2026-12-08", "2026-12-12"), None, today)["days_until"] == 0  # berlangsung
+    assert review_urgency(_baris("2026-12-01"), None, today)["days_until"] is None  # sudah lewat
+    assert review_urgency(_baris("2025-12-20", recurrence="annual"), None, today)["days_until"] == 10
+    # perubahan: diambil yang lebih dekat antara tanggal lama dan baru
+    u = review_urgency(_baris("2027-03-01"), {"start_date": "2026-12-15", "end_date": "2026-12-15"}, today)
+    assert u["days_until"] == 5
+    assert review_urgency(_baris("2027-03-01", featured_until="2026-12-20"), None, today)["featured"] is True
+    assert review_urgency(_baris("2027-03-01", featured_until="2026-12-01", paused="2026-11-28"), None,
+                          today)["featured"] is True  # dijeda aturan lama
+
+    k = lambda b: urgency_sort_key(review_urgency(b, None, today))
+    sorotan = k(_baris("2027-05-01", featured_until="2026-12-30", waiting="2026-12-09T00:00:00+00:00"))
+    dekat = k(_baris("2026-12-12", waiting="2026-12-09T00:00:00+00:00"))
+    agak_dekat = k(_baris("2026-12-20", waiting="2026-12-01T00:00:00+00:00"))
+    jauh_lama = k(_baris("2027-05-01", waiting="2026-11-01T00:00:00+00:00"))
+    jauh_baru = k(_baris("2027-04-01", waiting="2026-12-05T00:00:00+00:00"))
+    assert sorted([jauh_baru, jauh_lama, agak_dekat, dekat, sorotan]) == [sorotan, dekat, agak_dekat, jauh_lama, jauh_baru]
+
+
+def test_event_queue_sorted_by_urgency(client, tok):
+    def ajukan(name, days):
+        start = (date.today() + timedelta(days=days)).isoformat()
+        return client.post("/api/events/submit", headers=tok["eo"], json={
+            "region_code": "32.17.04", "name": name, "start_date": start, "end_date": start,
+            "lat": -7.0, "lon": 107.6, "location_text": "Balai Desa", "setting": "outdoor"}).json()["id"]
+    sorot = _published(client, tok, "Urut Sorotan", "32.17.04", days=60)
+    _sorot(client, tok, sorot, 1)
+    jauh, dekat = ajukan("Urut Jauh", 90), ajukan("Urut Dekat", 3)
+    client.patch(f"/api/events/{sorot}", headers=tok["eo"], json={"description": "Ubah sedikit"})
+    try:
+        items = client.get("/api/event-queue", headers=tok["c"]).json()["items"]
+        urut = [i["id"] for i in items if i["id"] in {sorot, jauh, dekat}]
+        assert urut == [sorot, dekat, jauh]
+        by = {i["id"]: i for i in items}
+        assert by[sorot]["review_kind"] == "edit" and by[sorot]["urgency"]["featured"] is True
+        assert by[dekat]["review_kind"] == "new" and by[dekat]["urgency"]["days_until"] == 3
+        # mengubah acara yang sedang menunggu tidak melemparnya ke belakang antrean
+        sebelum = by[jauh]["urgency"]["waiting_since"]
+        client.patch(f"/api/events/{jauh}", headers=tok["eo"], json={"location_text": "Balai Desa Baru"})
+        q = {i["id"]: i for i in client.get("/api/event-queue", headers=tok["c"]).json()["items"]}
+        assert q[jauh]["urgency"]["waiting_since"] == sebelum
+    finally:
+        for eid in (jauh, dekat):
+            client.post(f"/api/event-queue/{eid}/decision", headers=tok["c"], json={"decision": "rejected", "reason": "uji"})
+        client.post(f"/api/event-queue/{sorot}/decision", headers=tok["c"], json={"decision": "rejected", "reason": "uji"})
 
 
 def test_resume_feature_rules():
