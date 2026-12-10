@@ -103,15 +103,20 @@ def test_order_while_event_changed_or_rejected(client, kurator):
     eid = _published(client, eo, kurator)
     oid = client.post(f"/api/events/{eid}/sorotan-orders", headers=eo, json={"weeks": 1}).json()["id"]
     client.patch(f"/api/events/{eid}", headers=eo, json={"description": "Diubah"})
-    # Pesanan tetap bisa dilihat dan dikonfirmasi selama acara ditinjau
+    # Selama perubahan ditinjau, acara tetap terbit (data lama), jadi pesanan tetap jalan seperti biasa
     st = client.get(f"/api/events/{eid}/sorotan", headers=eo).json()
-    assert st["event_status"] == "in_review" and st["open_order"]["id"] == oid
+    assert st["event_status"] == "published" and st["open_order"]["id"] == oid
     assert client.post(f"/api/sorotan-orders/{oid}/paid", headers=eo,
                        json={"sender_name": "Sanggar"}).status_code == 200
     r = client.post(f"/api/sorotan-queue/{oid}/decision", headers=kurator, json={"decision": "approved"})
-    assert r.status_code == 409 and "Antrean Acara" in r.json()["detail"]
+    assert r.status_code == 200, r.text
 
-    client.post(f"/api/event-queue/{eid}/decision", headers=kurator, json={"decision": "rejected", "reason": "x"})
+    # Acara yang ditolak: pesanannya tidak bisa disetujui
+    eid = _published(client, eo, kurator)
+    oid = client.post(f"/api/events/{eid}/sorotan-orders", headers=eo, json={"weeks": 1}).json()["id"]
+    client.post(f"/api/sorotan-orders/{oid}/paid", headers=eo, json={"sender_name": "Sanggar"})
+    with tx() as conn:
+        conn.execute("UPDATE cultural_events SET status='rejected' WHERE id=?", (eid,))
     r = client.post(f"/api/sorotan-queue/{oid}/decision", headers=kurator, json={"decision": "approved"})
     assert r.status_code == 409 and "ditolak" in r.json()["detail"]
     assert _queue_item(client, kurator, oid)["event_status"] == "rejected"

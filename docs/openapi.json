@@ -2085,6 +2085,7 @@
                     "listing acara"
                 ],
                 "summary": "Event Queue",
+                "description": "Acara baru dan perubahan acara terbit yang menunggu keputusan, paling mendesak dulu:\nacara bersorotan, lalu yang berlangsung dalam 14 hari (terdekat dulu), lalu yang paling lama menunggu.",
                 "operationId": "event_queue_api_event_queue_get",
                 "parameters": [
                     {
@@ -2366,7 +2367,7 @@
                     "kalender & wilayah"
                 ],
                 "summary": "Update Event",
-                "description": "Kurator boleh mengubah acara mana pun; statusnya tetap.\nPenyelenggara boleh mengubah acara yang ia ajukan sendiri. Kalau acara itu sudah terbit atau\nditolak, perubahan membuatnya kembali in_review: hilang dari Kalender sampai kurator menyetujui lagi.",
+                "description": "Kurator boleh mengubah acara mana pun; statusnya tetap dan perubahan langsung berlaku.\nPenyelenggara boleh mengubah acara yang ia ajukan sendiri:\n- acara terbit: perubahan disimpan sebagai pending_changes. Acara (dan Sorotannya) tetap tampil\n  dengan data lama sampai kurator menyetujui; mengubah lagi menggabungkan perubahan yang tertunda.\n- acara ditolak: kembali in_review. Acara in_review: langsung diubah, tetap in_review.",
                 "operationId": "update_event_api_events__event_id__patch",
                 "parameters": [
                     {

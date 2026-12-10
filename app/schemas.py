@@ -304,7 +304,10 @@ def event_out(r, occ=None, owner_view: bool = False) -> dict:
     }
     if owner_view:
         d.update(status=r["status"], review_note=r["review_note"], featured_until=r["featured_until"],
-                 featured_paused_since=r["featured_paused_since"], created_by=r["created_by"])
+                 featured_paused_since=r["featured_paused_since"], created_by=r["created_by"],
+                 # perubahan dari penyelenggara yang menunggu kurator; acara tetap tampil dengan data di atas
+                 pending_changes=json.loads(r["pending_changes"]) if r["pending_changes"] else None,
+                 pending_since=r["pending_since"])
     if occ:
         s, e, confirmed = occ
         d.update(start_date=s.isoformat(), end_date=e.isoformat(), date_confirmed=confirmed)
