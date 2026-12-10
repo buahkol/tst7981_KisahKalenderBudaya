@@ -10,7 +10,7 @@ import jwt
 from fastapi import Depends, Header, HTTPException
 
 from .config import settings
-from .db import get_db
+from .db import get_db, now_iso
 
 
 def new_id(prefix: str) -> str:
@@ -73,6 +73,31 @@ def require_curator(user: dict = Depends(current_user)) -> dict:
     return user
 
 
-def require_api_key(x_api_key: str | None = Header(None)) -> None:
-    if not settings.api_keys or x_api_key not in settings.api_keys:
-        raise HTTPException(401, "X-API-Key tidak valid")
+API_KEY_PREFIX = "kkb_"
+
+
+def new_api_key() -> str:
+    return API_KEY_PREFIX + secrets.token_urlsafe(24)
+
+
+def hash_api_key(key: str) -> str:
+    # Kunci acak 32 karakter (>190 bit), jadi SHA-256 tanpa salt sudah cukup dan bisa dicari lewat indeks.
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+def require_api_key(x_api_key: str | None = Header(None), conn=Depends(get_db, scope="function")) -> dict:
+    """X-API-Key per kelompok mitra (tabel partner_keys, dikelola kurator lewat /api/partner-keys).
+    Kunci yang dicabut langsung ditolak 401 tanpa memengaruhi kelompok lain.
+    API_KEYS di .env tetap diterima sebagai kunci operator (partner "operator")."""
+    if not x_api_key:
+        raise HTTPException(401, "Perlu header X-API-Key. Minta kunci ke kurator Kisah & Kalender Budaya.",
+                            headers={"WWW-Authenticate": "ApiKey"})
+    row = conn.execute("SELECT id, partner FROM partner_keys WHERE key_hash=? AND revoked_at IS NULL",
+                       (hash_api_key(x_api_key),)).fetchone()
+    if row:
+        conn.execute("UPDATE partner_keys SET last_used_at=? WHERE id=?",
+                     (now_iso(), row["id"]))
+        return {"key_id": row["id"], "partner": row["partner"]}
+    if any(hmac.compare_digest(x_api_key, k) for k in settings.api_keys):
+        return {"key_id": None, "partner": "operator"}
+    raise HTTPException(401, "X-API-Key tidak valid atau sudah dicabut", headers={"WWW-Authenticate": "ApiKey"})

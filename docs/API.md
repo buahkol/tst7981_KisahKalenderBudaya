@@ -32,20 +32,32 @@ CORS is open by default (`CORS_ORIGINS=*`), so browser clients are fine.
 
 ## 2. Access tiers
 
-There are three tiers. The tier is decided per endpoint, not per caller.
+There are four tiers. The tier is decided per endpoint, not per caller.
 
 | Tier | Credential | Used by |
 |---|---|---|
-| **Public** | none | partner services reading stories/events/regions/feed |
+| **Public** | none | mobile app and partner services reading stories/events/regions |
+| **Partner** | `X-API-Key: kkb_...` (one key per team) | partner servers reading `GET /api/feed` |
 | **User** | `Authorization: Bearer <JWT>` | mobile app: profile, saved stories, submissions |
 | **Curator** | `Authorization: Bearer <JWT>` where `role == "curator"` | moderation, publishing, event CRUD |
 
 JWT is issued by `POST /api/auth/register` and `POST /api/auth/login`, signed HS256, valid for
 `JWT_TTL_HOURS` (default **168 h / 7 days**). There is no refresh endpoint — re-login when expired (401).
 
-> **X-API-Key is not active.** `app/auth.py` defines `require_api_key` and `.env` documents `API_KEYS`,
-> but no endpoint currently depends on it. Do not build an integration that relies on `X-API-Key`;
-> public read endpoints need no credential at all.
+### Partner API keys (`X-API-Key`)
+
+`GET /api/feed` is the only endpoint that requires `X-API-Key`. Every partner team (Jelajah Rute,
+NusaJalur, SIGAP, ...) gets **its own key** from a Kisah & Kalender Budaya curator (§6.8):
+
+- Keys look like `kkb_` + 32 random characters. Only a SHA-256 hash is stored; the full key is shown once.
+- Missing, wrong or revoked key → **401** `{"detail": "..."}` with `WWW-Authenticate: ApiKey`.
+- A curator can revoke one team's key at any time; other teams keep working. `last_used_at` shows
+  whether a key is still in use. Lost key → revoke it and ask for a new one.
+- Keys are for **server-to-server** calls only. Never ship one inside a mobile app (APKs can be unpacked),
+  which is why the read endpoints the apps use stay public and rate-limited instead.
+- `API_KEYS` in `.env` is an optional comma-separated list of operator keys (testing/emergencies).
+
+Other public read endpoints (`/api/stories*`, `/api/events*`, `/api/regions*`) need no credential.
 
 ### Rate limits (enforced by nginx, per client IP)
 
@@ -89,7 +101,7 @@ Common codes: `400` bad request, `401` missing/invalid token, `403` not owner / 
 | 7 | GET | `/api/events/{event_id}` | public | single event (raw record) |
 | 8 | GET | `/api/regions` | public | cultural regions + member region codes |
 | 9 | GET | `/api/regions/codes` | public | searchable region code dictionary |
-| 10 | GET | `/api/feed` | public | domain-event outbox (incremental sync) |
+| 10 | GET | `/api/feed` | partner (`X-API-Key`) | domain-event outbox (incremental sync) |
 | 11 | POST | `/api/auth/register` | public | create contributor, returns JWT |
 | 12 | POST | `/api/auth/login` | public | login, returns JWT |
 | 13 | GET | `/api/me` | user | own profile |
@@ -133,6 +145,9 @@ Common codes: `400` bad request, `401` missing/invalid token, `403` not owner / 
 | 51 | PUT | `/api/me/avatar` | user | upload profile photo (JPEG ≤ 500 KB, base64) |
 | 52 | DELETE | `/api/me/avatar` | user | remove profile photo |
 | 53 | GET | `/api/users/{user_id}/avatar` | public | profile photo bytes (`image/jpeg`) |
+| 54 | POST | `/api/partner-keys` | curator | create an API key for one partner team (key shown once) |
+| 55 | GET | `/api/partner-keys` | curator | list keys (`include_revoked=true` to see revoked ones) |
+| 56 | DELETE | `/api/partner-keys/{key_id}` | curator | revoke a key (401 for that team from then on) |
 
 ---
 
@@ -389,10 +404,16 @@ for ASCII) and returns the flat dictionary with `cultural_region_id`.
 
 ### 5.9 `GET /api/feed` — incremental sync / event outbox
 
+**Requires `X-API-Key`** (see §2). Without a valid key: `401`.
+
 | Query | Type | Default | Meaning |
 |---|---|---|---|
 | `since` | int | 0 | last seen `seq`; return events with `seq > since` |
 | `limit` | int 1–200 | 50 | batch size |
+
+```bash
+curl -H "X-API-Key: $KKB_API_KEY" "$BASE/api/feed?since=0&limit=50"
+```
 
 Only `StoryPublished`, `StoryUnpublished`, `EventScheduled` and `EventUnpublished` are exposed (other
 internal events are filtered out). On `StoryUnpublished` (payload `{story_id, region_code}`) or
@@ -629,6 +650,17 @@ Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, o
   it changes on every upload, so responses are cached as `immutable`.
 - Photos are stored as BLOBs in SQLite, so `deploy/stb/backup.sh` backs them up with everything else.
 
+### 6.8 Partner API keys (curator only)
+
+- `POST /api/partner-keys` body `{ partner: "Jelajah Rute", note?: "server itinerary" }` (partner 2–60
+  chars, note ≤ 200) → `201 { id, partner, note, key, key_prefix, created_at, last_used_at: null,
+  revoked_at: null, active: true, warning }`. **`key` appears only in this response.** At most 50 active keys.
+- `GET /api/partner-keys[?include_revoked=true]` → `{ items: [ { id, partner, note, key_prefix,
+  created_at, last_used_at, revoked_at, active } ] }`, newest first. Never contains the full key.
+- `DELETE /api/partner-keys/{key_id}` → `204` (also when already revoked), `404` for an unknown id.
+  The team using that key gets `401` on its next call; other keys are unaffected.
+- Non-curators get `403`, no token `401`.
+
 ---
 
 ## 7. What this API gives another team
@@ -662,7 +694,7 @@ Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, o
 
 ### 7.4 For any cache / notification service
 
-- `GET /api/feed?since=<seq>` is a pull-based outbox. Store the max `seq`, poll periodically,
+- `GET /api/feed?since=<seq>` (with your team's `X-API-Key`) is a pull-based outbox. Store the max `seq`, poll periodically,
   and react to `StoryPublished` / `EventScheduled`.
 - All list endpoints are read-only and safe to cache; only story detail increments counters
   (`count_read=false` disables that).
@@ -694,7 +726,7 @@ Order statuses: `awaiting_payment` → `awaiting_verification` → `approved`, o
 
 ## 9. Known limitations / gotchas
 
-- **No `X-API-Key` enforcement** today (see §2) — public reads are open, writes use JWT only.
+- **`X-API-Key` guards only `/api/feed`** (see §2). Other reads are public, writes use JWT.
 - **`/api/events` is not paginated.** Keep `from`/`to` windows tight (≤ 90 days recommended) and use
   `region_code`/`cultural_region`/`radius_km` to bound results.
 - **`/api/events/{id}` is raw** (no recurrence projection, no `date_confirmed`). Use the list endpoint
@@ -730,9 +762,9 @@ curl -s "$BASE/api/events?region_code=32.73.19&from=2027-04-20&to=2027-04-26&min
 # 5. Nearby stories for a map
 curl -s "$BASE/api/stories/nearby?lat=-6.9175&lon=107.6093&radius_km=2" | python3 -m json.tool
 
-# 6. Incremental sync loop
+# 6. Incremental sync loop (needs your team's key, ask a curator)
 SEQ=0
-curl -s "$BASE/api/feed?since=$SEQ&limit=200" | python3 -m json.tool
+curl -s -H "X-API-Key: $KKB_API_KEY" "$BASE/api/feed?since=$SEQ&limit=200" | python3 -m json.tool
 ```
 
 If you need write access (publishing events, curating stories), request a **curator account** from the

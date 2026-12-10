@@ -12,6 +12,13 @@ from .config import settings
 SCHEMA = """
 -- Id seed (kisah/acara) yang pernah dimuat. Seed yang dihapus kurator tidak dimuat ulang saat restart.
 CREATE TABLE IF NOT EXISTS seed_applied (id TEXT PRIMARY KEY);
+-- API key per kelompok mitra untuk endpoint antar-server (saat ini GET /api/feed).
+-- Yang disimpan hanya hash SHA-256; kunci utuh hanya ditampilkan sekali saat dibuat. revoked_at terisi = dicabut.
+CREATE TABLE IF NOT EXISTS partner_keys (
+  id TEXT PRIMARY KEY, partner TEXT NOT NULL, note TEXT,
+  key_hash TEXT UNIQUE NOT NULL, key_prefix TEXT NOT NULL,
+  created_by TEXT, created_at TEXT NOT NULL, last_used_at TEXT, revoked_at TEXT
+);
 CREATE TABLE IF NOT EXISTS cultural_regions (
   id TEXT PRIMARY KEY, name TEXT NOT NULL, parent TEXT, summary TEXT
 );

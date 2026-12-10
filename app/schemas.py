@@ -309,3 +309,10 @@ def event_out(r, occ=None, owner_view: bool = False) -> dict:
         s, e, confirmed = occ
         d.update(start_date=s.isoformat(), end_date=e.isoformat(), date_confirmed=confirmed)
     return d
+
+
+class PartnerKeyIn(Masukan):
+    partner: str = Field(min_length=2, max_length=60)  # nama kelompok/layanan, mis. "Jelajah Rute"
+    note: str | None = Field(None, max_length=200)
+
+    _strip = field_validator("partner", "note", mode="before")(classmethod(lambda cls, v: v.strip() if isinstance(v, str) else v))

@@ -11,7 +11,7 @@ class Settings:
         self.db_path = _env("DB_PATH", "./data/kkb.db")
         self.jwt_secret = _env("JWT_SECRET")
         self.jwt_ttl_hours = int(_env("JWT_TTL_HOURS", "168"))
-        # X-API-Key untuk panggilan antar-server (opsional untuk endpoint publik)
+        # Kunci operator untuk X-API-Key (darurat/tes). Kunci per kelompok dibuat kurator lewat /api/partner-keys
         self.api_keys = {k for k in _env("API_KEYS").split(",") if k}
         self.cors_origins = [o for o in _env("CORS_ORIGINS", "*").split(",") if o]
 

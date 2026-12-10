@@ -172,7 +172,8 @@ def test_soft_delete_keeps_orders_and_tells_partners(client, tok):
     eid = _published(client, tok, "Acara Dihapus", "32.73.03", days=30)
     paid = _sorot(client, tok, eid, 1)
     pending = client.post(f"/api/events/{eid}/sorotan-orders", headers=tok["eo"], json={"weeks": 1}).json()
-    seq = max([0] + [e["seq"] for e in client.get("/api/feed?limit=200").json()["items"]])
+    mitra = {"X-API-Key": client.post("/api/partner-keys", headers=tok["c"], json={"partner": "Mitra Uji"}).json()["key"]}
+    seq = max([0] + [e["seq"] for e in client.get("/api/feed?limit=200", headers=mitra).json()["items"]])
 
     assert client.delete(f"/api/events/{eid}", headers=tok["c"]).status_code == 204
     # acara hilang di mana-mana
@@ -184,6 +185,6 @@ def test_soft_delete_keeps_orders_and_tells_partners(client, tok):
     assert orders[paid]["status"] == "approved" and orders[paid]["amount"] > 0
     assert orders[pending["id"]]["status"] == "cancelled"
     # mitra diberi tahu lewat feed
-    new = client.get(f"/api/feed?since={seq}").json()["items"]
+    new = client.get(f"/api/feed?since={seq}", headers=mitra).json()["items"]
     assert any(e["type"] == "EventUnpublished" and e["payload"] == {
         "event_id": eid, "region_code": "32.73.03", "reason": "deleted"} for e in new)

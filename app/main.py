@@ -15,7 +15,7 @@ from .auth import hash_password, new_id
 from .config import check_settings, settings
 from .db import init_db, now_iso, tx
 from .domain import recompute_popularity
-from .routers import account, archive, calendar, curation, sorotan
+from .routers import account, archive, calendar, curation, partners, sorotan
 from .seed import load_seed
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -81,7 +81,7 @@ app = FastAPI(
     lifespan=lifespan,
 )
 app.add_middleware(CORSMiddleware, allow_origins=settings.cors_origins, allow_methods=["*"], allow_headers=["*"])
-for r in (account.router, curation.router, archive.router, calendar.router, sorotan.router):
+for r in (account.router, curation.router, archive.router, calendar.router, sorotan.router, partners.router):
     app.include_router(r)
 
 

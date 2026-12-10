@@ -34,7 +34,7 @@ Layanan tetap berjalan penuh tanpa AI: kiriman langsung masuk antrian kurator de
 - **Endpoint baca** (kisah, acara, wilayah) publik, tanpa token, dibatasi 10 request/detik per IP.
 - **Pengguna aplikasi**: daftar lewat `POST /api/auth/register`, lalu pakai `access_token` sebagai `Authorization: Bearer <token>`.
 - **Kurator**: akun kurator pertama dibuat dari `.env`, kurator lain diangkat lewat `POST /api/users/{id}/role?role=curator`.
-- **Antar-server**: belum memakai `X-API-Key`. Endpoint baca publik, endpoint tulis memakai JWT di atas.
+- **Antar-server**: `GET /api/feed` wajib `X-API-Key`, satu kunci per kelompok. Kurator membuat dan mencabut kunci lewat `/api/partner-keys` (lihat "Demo API key per kelompok" di bawah). Endpoint baca lain tetap publik karena dipakai aplikasi mobile, dan kunci di dalam APK tidak bisa dirahasiakan.
 
 ## Contoh request
 
@@ -71,7 +71,7 @@ app/
   main.py            # FastAPI app, startup (init DB, seed, kurator awal), /health
   config.py          # semua konfigurasi dari .env
   db.py              # skema SQLite + FTS5, domain_events (outbox sederhana)
-  auth.py            # JWT (pengguna); require_api_key belum dipakai endpoint mana pun
+  auth.py            # JWT (pengguna) dan X-API-Key per kelompok (require_api_key, dipakai /api/feed)
   domain.py          # aturan domain: validasi kiriman, CurationPolicy, PopularityPolicy, kalender
   ai.py              # Bantuan Kurasi AI + anti-corruption layer ke llama.cpp / DeepSeek, cek duplikat FTS5
   schemas.py         # request/response
@@ -79,9 +79,11 @@ app/
     account.py       # konteks pengguna: daftar, login, profil, koleksi simpanan
     curation.py      # konteks Kontribusi + Kurasi
     archive.py       # konteks Arsip Kisah (+ API untuk Jelajah Rute dan NusaJalur)
-    calendar.py      # konteks Kalender Budaya, wilayah, feed
+    calendar.py      # konteks Kalender Budaya, wilayah, feed (wajib X-API-Key)
+    sorotan.py       # pesanan Sorotan (listing acara berbayar)
+    partners.py      # API key per kelompok mitra (buat, daftar, cabut; khusus kurator)
   seed/              # 77 kode kecamatan Bandung Raya, 5 wilayah budaya, 74 kisah (scripts/wiki_seed.py), 37 acara (26 contoh)
-tests/test_flow.py   # tes alur end-to-end
+tests/               # pytest (alur, hardening, Sorotan, suara, API key mitra) dan e2e_live.py (server hidup)
 nginx/nginx.conf     # gateway + rate limit
 docker-compose.yml
 ```
@@ -105,7 +107,9 @@ docker-compose.yml
 | Penyelenggara | `POST /api/events/submit`, `GET /api/events/mine` | JWT |
 | Kurator | `GET /api/event-queue`, `POST /api/event-queue/{id}/decision`, `POST /api/events/{id}/feature` | JWT kurator |
 | Sorotan | `GET /api/sorotan/info`, `GET /api/events/featured` (publik); `POST /api/events/{id}/sorotan-orders`, `POST /api/sorotan-orders/{id}/paid` (penyelenggara); `GET /api/sorotan-queue`, `POST /api/sorotan-queue/{id}/decision` (kurator) | lihat docs/API.md §6.5 |
-| Semua | `GET /api/regions`, `GET /api/regions/codes?q=`, `GET /api/feed?since=` | publik |
+| Semua | `GET /api/regions`, `GET /api/regions/codes?q=` | publik |
+| Layanan mitra | `GET /api/feed?since=` (perubahan kisah dan acara) | `X-API-Key` per kelompok |
+| Kurator | `POST /api/partner-keys`, `GET /api/partner-keys`, `DELETE /api/partner-keys/{id}` | JWT kurator |
 
 Aturan domain yang ditegakkan: isi 150–3.000 karakter, minimal satu sumber atau `oral_knowledge=true`, batas 5 kiriman per 24 jam,
 kontributor tidak bisa menerbitkan kirimannya sendiri, alasan wajib saat tolak atau minta revisi, kandidat duplikat wajib diputuskan
@@ -118,6 +122,42 @@ server memberi nominal + kode unik 3 digit, penyelenggara transfer lalu konfirma
 dan mengaktifkan. Pesanan yang berjalan menahan slot wilayah; yang tidak dibayar dalam 24 jam kedaluwarsa.
 Rekening tujuan diisi lewat `SOROTAN_*` di `.env`; selama kosong pemesanan belum dibuka.
 Acara `annual` diproyeksikan ke tahun yang diminta dengan `date_confirmed: false` sampai kurator memperbarui tanggalnya.
+
+## Demo API key per kelompok
+
+Setiap kelompok mitra punya kuncinya sendiri. Yang disimpan di database hanya hash-nya, dan kunci yang dicabut
+langsung ditolak tanpa mengganggu kelompok lain.
+
+```bash
+BASE=https://ciciclaypot.stei.fun
+KURATOR=$(curl -s -X POST $BASE/api/auth/login -H 'Content-Type: application/json' \
+  -d '{"email":"<email kurator>","password":"<sandi kurator>"}' | python3 -c "import sys,json;print(json.load(sys.stdin)['access_token'])")
+
+# 1. Tanpa kunci: 401
+curl -i "$BASE/api/feed?since=0&limit=5"
+
+# 2. Kurator membuat satu kunci per kelompok (kunci utuh hanya tampil sekali)
+for P in "Jelajah Rute" "NusaJalur" "SIGAP"; do
+  curl -s -X POST $BASE/api/partner-keys -H "Authorization: Bearer $KURATOR" \
+    -H 'Content-Type: application/json' -d "{\"partner\":\"$P\"}"; echo
+done
+KEY_RUTE=kkb_...   # salin "key" milik Jelajah Rute dari keluaran di atas
+KEY_SIGAP=kkb_...  # salin "key" milik SIGAP
+
+# 3. Kelompok memakai kuncinya: 200
+curl -s -H "X-API-Key: $KEY_RUTE" "$BASE/api/feed?since=0&limit=5"
+
+# 4. Daftar kunci (tanpa kunci utuh), lalu cabut kunci Jelajah Rute
+curl -s -H "Authorization: Bearer $KURATOR" $BASE/api/partner-keys
+curl -i -X DELETE -H "Authorization: Bearer $KURATOR" $BASE/api/partner-keys/<id kunci Jelajah Rute>
+
+# 5. Kunci yang dicabut ditolak 401, kelompok lain tetap 200
+curl -i -H "X-API-Key: $KEY_RUTE"  "$BASE/api/feed?since=0&limit=5"
+curl -i -H "X-API-Key: $KEY_SIGAP" "$BASE/api/feed?since=0&limit=5"
+
+# 6. Bukan kurator: 403
+curl -i -H "Authorization: Bearer $TOKEN" $BASE/api/partner-keys
+```
 
 ## Jalankan di laptop (development)
 

@@ -10,6 +10,8 @@ from app.config import Settings, check_settings
 from app.db import tx
 from app.main import app, resume_ai_jobs
 
+OPERATOR = {"X-API-Key": "kunci-operator-uji"}  # API_KEYS di conftest.py
+
 BODY = ("Di Kampung Jelekong ada kisah tentang seorang penabuh kendang yang setiap malam Jumat "
         "memainkan irama untuk menenangkan sawah. Warga percaya iramanya membuat padi tumbuh subur "
         "dan hama menjauh, sehingga sampai kini kendang tua itu masih disimpan di balai kampung.")
@@ -168,7 +170,7 @@ def test_linked_requires_existing_story_and_takedown(client, tok, monkeypatch):
     assert client.get(f"/api/stories/{story_id}").status_code == 404
     mine = client.get(f"/api/submissions/{sub['id']}", headers=tok["u"]).json()
     assert mine["status"] == "rejected" and "alamat rumah" in mine["review"]["reason"]
-    assert any(i["type"] == "StoryUnpublished" for i in client.get("/api/feed?limit=200").json()["items"])
+    assert any(i["type"] == "StoryUnpublished" for i in client.get("/api/feed?limit=200", headers=OPERATOR).json()["items"])
 
 
 def test_stuck_ai_jobs_resume_after_restart(client, tok):
@@ -218,7 +220,7 @@ def test_organizer_edits_own_event_and_it_goes_back_to_review(client, tok):
     win = "from=2027-01-01&to=2027-01-31"
     assert all(i["id"] != eid for i in client.get(f"/api/events?{win}").json()["items"])
     assert any(i["type"] == "EventUnpublished" and i["payload"]["event_id"] == eid
-               for i in client.get("/api/feed?limit=200").json()["items"])
+               for i in client.get("/api/feed?limit=200", headers=OPERATOR).json()["items"])
     assert any(i["id"] == eid for i in client.get("/api/event-queue", headers=tok["c"]).json()["items"])
 
     # disetujui lagi -> tampil; perubahan oleh kurator tidak mengubah status
@@ -394,7 +396,7 @@ def _raw(client, method, url, body: str, headers=None):
 ])
 def test_extreme_query_params_are_422(client, url, params):
     # Dulu: overflow INTEGER SQLite, math.cos(inf), atau tahun 0 -> 500
-    assert client.get(url, params=params).status_code == 422
+    assert client.get(url, params=params, headers=OPERATOR).status_code == 422
 
 
 def test_search_with_control_chars(client):

@@ -49,8 +49,7 @@ annual = [e for e in ev if e["recurrence"] == "annual"]
 check("annual diproyeksi date_confirmed=false di tahun lain", r.status_code == 200 and any(e["date_confirmed"] is False for e in annual) or not annual, annual[:1])
 r = c.get("/api/events/featured"); check("featured public", r.status_code == 200 and "items" in r.json(), r.text[:200])
 r = c.get("/api/sorotan/info"); info = r.json(); check("sorotan info open", r.status_code == 200 and info.get("open") is True, info)
-r = c.get("/api/feed?since=0&limit=200"); feed = r.json()["items"]; check("feed bisa dibaca", r.status_code == 200 and isinstance(feed, list))
-seq0 = max([f["seq"] for f in feed], default=0)
+r = c.get("/api/feed?since=0&limit=200"); check("feed tanpa X-API-Key ditolak 401", r.status_code == 401, r.status_code)
 
 # ---------- 2. Auth ----------
 tag = str(int(time.time()))
@@ -72,6 +71,11 @@ r = c.get("/api/me", headers={"Authorization": "Bearer ngawur"}); check("me toke
 r = c.get("/api/me", headers=H(W)); check("me", r.status_code == 200 and r.json()["role"] == "contributor", r.text)
 r = c.post("/api/auth/login", json={"email": KUR[0], "password": KUR[1]}); check("login kurator bootstrap", r.status_code == 200 and r.json()["user"]["role"] == "curator", r.text[:200])
 K = r.json()["access_token"]; K_id = r.json()["user"]["id"]
+r = c.post("/api/partner-keys", headers=H(K), json={"partner": "E2E " + str(int(time.time()))})
+check("kurator buat API key mitra", r.status_code == 201 and r.json()["key"].startswith("kkb_"), r.text[:200])
+PK_id = r.json()["id"]; MITRA = {"X-API-Key": r.json()["key"]}
+r = c.get("/api/feed?since=0&limit=200", headers=MITRA); feed = r.json()["items"]; check("feed bisa dibaca dengan API key", r.status_code == 200 and isinstance(feed, list))
+seq0 = max([f["seq"] for f in feed], default=0)
 
 # ---------- 3. Simpan kisah ----------
 r = c.post(f"/api/stories/{sid0}/save", headers=H(W)); check("save", r.status_code in (200, 201) and r.json()["saved"] is True, r.text)
@@ -108,11 +112,11 @@ check("kisah terbit tampil publik", len(items) == 1 and items[0]["origin"] == "c
 story_id = items[0]["id"]
 check("local_label true (wilayah asal sama)", items[0]["local_label"] is True, items[0])
 r = c.get("/api/me", headers=H(W)); check("published_count=1", r.json()["published_count"] == 1)
-r = c.get("/api/feed?since=%d" % seq0); check("feed memuat StoryPublished", any(f["type"] == "StoryPublished" and f["payload"]["story_id"] == story_id for f in r.json()["items"]), r.text[:300])
+r = c.get("/api/feed?since=%d" % seq0, headers=MITRA); check("feed memuat StoryPublished", any(f["type"] == "StoryPublished" and f["payload"]["story_id"] == story_id for f in r.json()["items"]), r.text[:300])
 r = c.post(f"/api/stories/{story_id}/takedown", json={"reason": "Mengandung data pribadi"}, headers=H(W)); check("takedown user biasa 403", r.status_code == 403)
 r = c.post(f"/api/stories/{story_id}/takedown", json={"reason": "Mengandung data pribadi"}, headers=H(K)); check("takedown kurator", r.status_code == 200, r.text[:200])
 r = c.get(f"/api/stories/{story_id}"); check("kisah ditakedown 404", r.status_code == 404, r.status_code)
-r = c.get("/api/feed?since=%d" % seq0); check("feed StoryUnpublished", any(f["type"] == "StoryUnpublished" for f in r.json()["items"]))
+r = c.get("/api/feed?since=%d" % seq0, headers=MITRA); check("feed StoryUnpublished", any(f["type"] == "StoryUnpublished" for f in r.json()["items"]))
 r = c.get("/api/me", headers=H(W)); check("published_count kembali 0", r.json()["published_count"] == 0)
 
 # kurator tak bisa putuskan kiriman sendiri
@@ -150,7 +154,7 @@ r = c.get("/api/event-queue", headers=H(K)); check("event-queue kurator", any(e[
 r = c.post(f"/api/event-queue/{EV_id}/decision", json={"decision": "rejected"}, headers=H(K)); check("tolak acara tanpa alasan 4xx", 400 <= r.status_code < 500, r.status_code)
 r = c.post(f"/api/event-queue/{EV_id}/decision", json={"decision": "published", "expected_attendance": 450}, headers=H(K)); check("publish acara + koreksi attendance", r.status_code == 200 and r.json().get("expected_attendance") == 450, r.text[:300])
 r = c.get(f"/api/events?{RANGE}"); check("acara terbit tampil di kalender", any(e["id"] == EV_id for e in r.json()["items"]))
-r = c.get("/api/feed?since=%d" % seq0); check("feed EventScheduled", any(f["type"] == "EventScheduled" and f["payload"]["event_id"] == EV_id for f in r.json()["items"]))
+r = c.get("/api/feed?since=%d" % seq0, headers=MITRA); check("feed EventScheduled", any(f["type"] == "EventScheduled" and f["payload"]["event_id"] == EV_id for f in r.json()["items"]))
 
 # Sorotan
 r = c.post(f"/api/events/{EV_id}/sorotan-orders", json={"weeks": 2}, headers=H(Z)); check("order sorotan bukan penyelenggara 403", r.status_code == 403, r.status_code)

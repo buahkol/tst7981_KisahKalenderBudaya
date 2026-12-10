@@ -6,6 +6,8 @@ from app import ai
 from app.config import settings
 from app.main import app
 
+OPERATOR = {"X-API-Key": "kunci-operator-uji"}  # API_KEYS di conftest.py
+
 BODY = ("Di Kampung Jelekong ada kisah tentang seorang penabuh kendang yang setiap malam Jumat "
         "memainkan irama untuk menenangkan sawah. Warga percaya iramanya membuat padi tumbuh subur "
         "dan hama menjauh, sehingga sampai kini kendang tua itu masih disimpan di balai kampung.")
@@ -145,7 +147,7 @@ def test_events(client, tokens):
     assert r.status_code == 201
     near = client.get("/api/events?lat=-6.81&lon=107.61&radius_km=2&from=2026-11-25&to=2026-12-31").json()["items"]
     assert near[0]["name"] == "Festival Uji"
-    assert any(i["type"] == "EventScheduled" for i in client.get("/api/feed").json()["items"])
+    assert any(i["type"] == "EventScheduled" for i in client.get("/api/feed", headers=OPERATOR).json()["items"])
 
 
 def test_authenticated_requests_survive_thread_switches(client, tokens):
@@ -178,7 +180,7 @@ def test_event_listing_by_user(client, tokens):
     assert all(i["id"] != ev["id"] for i in client.get(f"/api/events?{win}").json()["items"])
     assert client.get(f"/api/events/{ev['id']}").status_code == 404
     assert client.get(f"/api/events/{ev['id']}", headers=u).json()["status"] == "in_review"
-    feed = client.get("/api/feed?limit=200").json()["items"]
+    feed = client.get("/api/feed?limit=200", headers=OPERATOR).json()["items"]
     assert all(i["payload"].get("event_id") != ev["id"] for i in feed)
 
     # hanya kurator yang memutuskan; alasan wajib saat menolak
@@ -193,7 +195,7 @@ def test_event_listing_by_user(client, tokens):
     assert client.post(dec, headers=c, json={"decision": "published"}).status_code == 409
     items = client.get(f"/api/events?{win}").json()["items"]
     assert any(i["id"] == ev["id"] and i["featured"] is False for i in items)
-    feed = client.get("/api/feed?limit=200").json()["items"]
+    feed = client.get("/api/feed?limit=200", headers=OPERATOR).json()["items"]
     assert any(i["payload"].get("event_id") == ev["id"] for i in feed)
 
     mine = client.get("/api/events/mine", headers=u).json()["items"]

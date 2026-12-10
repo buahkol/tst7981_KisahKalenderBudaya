@@ -2550,7 +2550,7 @@
                     "feed"
                 ],
                 "summary": "Feed",
-                "description": "Domain event (opsional): StoryPublished, EventScheduled, dll. Ambil berkala dengan ?since=<seq>.",
+                "description": "Domain event untuk layanan mitra: StoryPublished, EventScheduled, dll. Ambil berkala dengan ?since=<seq>.\nWajib header X-API-Key (satu kunci per kelompok, minta ke kurator). Tanpa kunci atau kunci dicabut: 401.",
                 "operationId": "feed_api_feed_get",
                 "parameters": [
                     {
@@ -2575,6 +2575,22 @@
                             "minimum": 1,
                             "default": 50,
                             "title": "Limit"
+                        }
+                    },
+                    {
+                        "name": "x-api-key",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "X-Api-Key"
                         }
                     }
                 ],
@@ -3094,6 +3110,169 @@
                 }
             }
         },
+        "/api/partner-keys": {
+            "post": {
+                "tags": [
+                    "api key mitra"
+                ],
+                "summary": "Create Key",
+                "operationId": "create_key_api_partner_keys_post",
+                "parameters": [
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "requestBody": {
+                    "required": true,
+                    "content": {
+                        "application/json": {
+                            "schema": {
+                                "$ref": "#/components/schemas/PartnerKeyIn"
+                            }
+                        }
+                    }
+                },
+                "responses": {
+                    "201": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            "get": {
+                "tags": [
+                    "api key mitra"
+                ],
+                "summary": "List Keys",
+                "operationId": "list_keys_api_partner_keys_get",
+                "parameters": [
+                    {
+                        "name": "include_revoked",
+                        "in": "query",
+                        "required": false,
+                        "schema": {
+                            "type": "boolean",
+                            "default": false,
+                            "title": "Include Revoked"
+                        }
+                    },
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "Successful Response",
+                        "content": {
+                            "application/json": {
+                                "schema": {}
+                            }
+                        }
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        "/api/partner-keys/{key_id}": {
+            "delete": {
+                "tags": [
+                    "api key mitra"
+                ],
+                "summary": "Revoke Key",
+                "operationId": "revoke_key_api_partner_keys__key_id__delete",
+                "parameters": [
+                    {
+                        "name": "key_id",
+                        "in": "path",
+                        "required": true,
+                        "schema": {
+                            "type": "string",
+                            "title": "Key Id"
+                        }
+                    },
+                    {
+                        "name": "authorization",
+                        "in": "header",
+                        "required": false,
+                        "schema": {
+                            "anyOf": [
+                                {
+                                    "type": "string"
+                                },
+                                {
+                                    "type": "null"
+                                }
+                            ],
+                            "title": "Authorization"
+                        }
+                    }
+                ],
+                "responses": {
+                    "204": {
+                        "description": "Successful Response"
+                    },
+                    "422": {
+                        "description": "Validation Error",
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/HTTPValidationError"
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
         "/health": {
             "get": {
                 "tags": [
@@ -3573,6 +3752,33 @@
                     "password"
                 ],
                 "title": "LoginIn"
+            },
+            "PartnerKeyIn": {
+                "properties": {
+                    "partner": {
+                        "type": "string",
+                        "maxLength": 60,
+                        "minLength": 2,
+                        "title": "Partner"
+                    },
+                    "note": {
+                        "anyOf": [
+                            {
+                                "type": "string",
+                                "maxLength": 200
+                            },
+                            {
+                                "type": "null"
+                            }
+                        ],
+                        "title": "Note"
+                    }
+                },
+                "type": "object",
+                "required": [
+                    "partner"
+                ],
+                "title": "PartnerKeyIn"
             },
             "PasswordChangeIn": {
                 "properties": {

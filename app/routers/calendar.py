@@ -4,7 +4,7 @@ from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..auth import current_user, new_id, optional_user, require_curator
+from ..auth import current_user, new_id, optional_user, require_api_key, require_curator
 from ..db import emit, get_db, now_iso
 from ..domain import (ATTENDANCE_MAX, EVENT_MAX_DAYS, EVENT_YEAR_MAX, EVENT_YEAR_MIN, FEATURE_MAX_PER_REGION, PENDING_EVENTS_MAX, bbox, feature_until, haversine_km,
                       is_featured, occurrences, resume_feature, validate_point)
@@ -319,8 +319,10 @@ def region_codes(q: str | None = None, conn=Depends(get_db, scope="function")):
 
 
 @router.get("/feed", tags=["feed"])
-def feed(since: int = Query(0, ge=0, le=2**62), limit: int = Query(50, ge=1, le=200), conn=Depends(get_db, scope="function")):
-    """Domain event (opsional): StoryPublished, EventScheduled, dll. Ambil berkala dengan ?since=<seq>."""
+def feed(since: int = Query(0, ge=0, le=2**62), limit: int = Query(50, ge=1, le=200),
+         partner: dict = Depends(require_api_key), conn=Depends(get_db, scope="function")):
+    """Domain event untuk layanan mitra: StoryPublished, EventScheduled, dll. Ambil berkala dengan ?since=<seq>.
+    Wajib header X-API-Key (satu kunci per kelompok, minta ke kurator). Tanpa kunci atau kunci dicabut: 401."""
     rows = conn.execute(
         "SELECT * FROM domain_events WHERE seq>? AND type IN ('StoryPublished','StoryUnpublished','EventScheduled','EventUnpublished') "
         "ORDER BY seq LIMIT ?", (since, limit)
